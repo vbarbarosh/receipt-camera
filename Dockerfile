@@ -27,7 +27,7 @@ RUN bin/build
 
 # ---- stage 2: the server
 
-FROM node:24-bookworm-slim
+FROM node:26-trixie-slim
 
 # convert (ImageMagick), tesseract with ron+eng, python3 for rembg and the
 # native QR scanners. Debian's python is externally managed, so the python
@@ -45,7 +45,7 @@ RUN apt-get update \
 ENV PATH=/opt/venv/bin:$PATH
 RUN python3 -m venv /opt/venv \
     && pip install --no-cache-dir \
-        'rembg[cpu,cli]==2.0.83' \
+        'rembg[cpu,cli]==2.0.87' \
         opencv-contrib-python-headless==5.0.0.93 \
         zxing-cpp==3.1.1
 
