@@ -2,6 +2,6 @@
   "name": "receipt-camera",
   "private": true,
   "dependencies": {
-    "@vbarbarosh/node-helpers": "^3.78.1"
+    "@vbarbarosh/node-helpers": "^3.80.1"
   }
 }
