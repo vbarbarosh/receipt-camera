@@ -25,9 +25,9 @@ cd $scriptdir/..
 
 ROOT=$PWD
 ANDROID=${ANDROID:-$ROOT/toolchain}
-BT=$ANDROID/sdk/build-tools/34.0.0
-PLATFORM=$ANDROID/sdk/platforms/android-34/android.jar
-export PATH=$ANDROID/jdk/bin:$PATH
+BT=$ANDROID/sdk/build-tools/37.0.0
+PLATFORM=$ANDROID/sdk/platforms/android-37.2/android.jar
+export PATH=$ANDROID/jdk-25/bin:$PATH
 OUT=$ROOT/build
 
 rm -rf "$OUT"
@@ -52,7 +52,7 @@ if [ ! -f "$ROOT/keystore" ]; then
         -alias receiptcamera -dname CN=ReceiptCamera -keyalg RSA -keysize 2048 -validity 10000
 fi
 
-"$BT/apksigner" sign --ks "$ROOT/keystore" --ks-pass pass:receiptdrop --key-pass pass:receiptdrop \
+"$BT/apksigner" -J-enable-native-access=ALL-UNNAMED sign --ks "$ROOT/keystore" --ks-pass pass:receiptdrop --key-pass pass:receiptdrop \
     --out "$ROOT/receipt-camera.apk" "$OUT/aligned.apk"
 
 "$BT/aapt2" dump badging "$ROOT/receipt-camera.apk" \

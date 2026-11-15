@@ -9,9 +9,9 @@
 # mounted folder belongs to another uid, add --user "$(id -u):$(id -g)"
 # (docker) or --userns=keep-id (podman).
 
-# ---- stage 1: the apk (JDK 17 + Android build-tools, downloaded by bin/configure)
+# ---- stage 1: the apk (JDK 25 + Android build-tools, downloaded by bin/configure)
 
-FROM debian:bookworm-slim AS apk
+FROM debian:trixie-slim AS apk
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl unzip zip \

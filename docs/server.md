@@ -2,7 +2,7 @@
 
 Needs docker or podman for `bin/run`, and Node.js to run the pieces
 separately. One-time: run `bin/configure` — it installs the npm
-dependencies and, when missing, the apk build toolchain (JDK 17 +
+dependencies and, when missing, the apk build toolchain (JDK 25 +
 Android build-tools/platform, ~350 MB into `src/android/toolchain/`) — then
 `bin/build`, which builds the `receipt-camera` image.
 
