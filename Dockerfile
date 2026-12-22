@@ -60,6 +60,7 @@ RUN npm ci --omit=dev \
     && npm cache clean --force
 
 COPY bin/ bin/
+COPY config/ config/
 COPY src/run.js src/run.js
 COPY src/helpers/ src/helpers/
 COPY src/http/ src/http/

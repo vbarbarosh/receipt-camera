@@ -7,11 +7,12 @@ const log_group_spawn = require('./helpers/log_group_spawn');
 
 const {fork} = require('child_process');
 
-const children = new Set();
 let group_uid = null;
 let stopping = false;
 let exit_code = 0;
 let server_started = false;
+
+const children = new Set();
 
 cli(main);
 

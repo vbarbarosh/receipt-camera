@@ -1,5 +1,6 @@
 const RequestError = require('./RequestError');
 const cli = require('@vbarbarosh/node-helpers/src/cli');
+const config = require('../../config');
 const dependencies_check = require('../parser/dependencies_check');
 const format_log_value = require('../helpers/format_log_value');
 const fs_append_utf8 = require('@vbarbarosh/node-helpers/src/fs_append_utf8');
@@ -23,8 +24,7 @@ const path = require('path');
 
 const public_dir = fs_path_join(__dirname, 'public');
 const receipts_dir = (process.argv[2] === undefined) ? process.cwd() : fs_path_resolve(process.argv[2]);
-const port = Number(process.env.PORT ?? 8080);
-const max_upload_bytes = 30*1024*1024;
+const MAX_UPLOAD_BYTES = 30*1024*1024;
 // A phone's report is one log line; the longest, an exception, is about 1 kB.
 const MAX_REPORT_BYTES = 16*1024;
 // A phone.log of this size moves aside to phone.1.log, over the one there, so
@@ -32,7 +32,7 @@ const MAX_REPORT_BYTES = 16*1024;
 const MAX_PHONE_LOG_BYTES = 5*1024*1024;
 const APK_NAME = 'receipt-camera.apk';
 
-const mime_by_ext = {
+const MIME_BY_EXT = {
     '.apk': 'application/vnd.android.package-archive',
     '.css': 'text/css',
     '.html': 'text/html; charset=utf-8',
@@ -45,7 +45,7 @@ const mime_by_ext = {
     '.webmanifest': 'application/manifest+json',
 };
 
-const ext_by_mime = {
+const EXT_BY_MIME = {
     'image/heic': '.heic',
     'image/heif': '.heif',
     'image/jpeg': '.jpg',
@@ -72,8 +72,8 @@ async function main()
         request_route(req, res).catch(e => request_fail(req, res, e));
     });
 
-    server.listen(port, '0.0.0.0', function () {
-        log(group_uid, 'server_listen', `port=${port} dir=${format_log_value(receipts_dir)}`);
+    server.listen(config.port, '0.0.0.0', function () {
+        log(group_uid, 'server_listen', `port=${config.port} dir=${format_log_value(receipts_dir)}`);
         // Open on the phone, on the same wifi.
         for (const url of list_lan_urls()) {
             log(group_uid, 'server_lan_url', url);
@@ -142,11 +142,11 @@ async function request_body_read(req, max_bytes)
 // POST /upload (body, header:content-type)
 async function upload_post(req, res)
 {
-    const photo = await request_body_read(req, max_upload_bytes);
+    const photo = await request_body_read(req, MAX_UPLOAD_BYTES);
     if (photo.length === 0) {
         throw new RequestError(400, 'empty body');
     }
-    const ext = ext_by_mime[req.headers['content-type']] ?? '.jpg';
+    const ext = EXT_BY_MIME[req.headers['content-type']] ?? '.jpg';
     const name = await receipt_write(ext, photo);
     const kb = Math.round(photo.length/1024);
     log(group_uid, 'upload_saved', `file=${format_log_value(name)} kb=${kb}`);
@@ -201,7 +201,7 @@ async function static_get(req, res)
 
     res.writeHead(200, {
         'cache-control': 'no-store',
-        'content-type': mime_by_ext[fs_path_extname(file_path)] ?? 'application/octet-stream',
+        'content-type': MIME_BY_EXT[fs_path_extname(file_path)] ?? 'application/octet-stream',
     });
     res.end(await fs_read_buffer(file_path));
 }
@@ -289,7 +289,7 @@ function list_lan_urls()
     for (const addresses of Object.values(os.networkInterfaces())) {
         for (const address of addresses) {
             if ((address.family === 'IPv4') && !address.internal) {
-                out.push(`http://${address.address}:${port}/`);
+                out.push(`http://${address.address}:${config.port}/`);
             }
         }
     }

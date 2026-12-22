@@ -19,6 +19,7 @@
 // jsQR/ZXing where those see a code they cannot read; startup requires working
 // native scanners and a working rembg model.
 const cli = require('@vbarbarosh/node-helpers/src/cli');
+const config = require('../../config');
 const dependencies_check = require('./dependencies_check');
 const format_log_value = require('../helpers/format_log_value');
 const format_seconds = require('../helpers/format_seconds');
@@ -35,34 +36,33 @@ const fs_write_json = require('@vbarbarosh/node-helpers/src/fs_write_json');
 const jsQR = require('jsqr');
 const log = require('../helpers/log');
 const log_group_spawn = require('../helpers/log_group_spawn');
-const rembg_model = require('./rembg_model');
 const zxing = require('@zxing/library');
 
 const {createWorker} = require('tesseract.js');
 const {execFile} = require('child_process');
 
-const user_agent = 'Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0';
-const state_file = '.receipts_state.json';
-const tmp_file = '.receipts_tmp.jpg';
-const output_re = /^\d{8}_\d{4}_[a-z0-9]+_\d+(_\d+)?\.jpe?g$/;
-const image_re = /\.(heic|heif|jpe?g|png|webp)$/i;
+const USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0';
+const STATE_FILE = '.receipts_state.json';
+const TMP_FILE = '.receipts_tmp.jpg';
+const OUTPUT_RE = /^\d{8}_\d{4}_[a-z0-9]+_\d+(_\d+)?\.jpe?g$/;
+const IMAGE_RE = /\.(heic|heif|jpe?g|png|webp)$/i;
 // Of these a JPEG is made first: rembg and the QR scanners do not read HEIC.
-const converted_re = /\.(heic|heif|webp)$/i;
-const converted_file = '.receipts_source.jpg';
-const poll_ms = 3000;
-const retry_cooldown_ms = 60000;
-const mask_file = '.receipts_mask.png';
+const CONVERTED_RE = /\.(heic|heif|webp)$/i;
+const CONVERTED_FILE = '.receipts_source.jpg';
+const POLL_MS = 3000;
+const RETRY_COOLDOWN_MS = 60000;
+const MASK_FILE = '.receipts_mask.png';
 const wechat_helper = fs_path_join(__dirname, 'qr_wechat.py');
 // A place where a code was seen is enlarged up to this and no further: the
 // code's modules are then some 20 px wide, and more shows nothing new.
-const qr_max_long_side = 1500;
+const QR_MAX_LONG_SIDE = 1500;
 
 // The tax page answers in well under a second; one that hangs must not hold
 // the photos behind it.
 const MEV_TIMEOUT_MS = 10000;
 
 // Photos to parse again later, by name: the tax page was out of reach, or an
-// error no stage expects. The first pause is retry_cooldown_ms and each next
+// error no stage expects. The first pause is RETRY_COOLDOWN_MS and each next
 // one twice the last, so a photo that never works costs little, and one
 // caught by an outage still gets in.
 const retry_by_name = new Map();
@@ -83,7 +83,7 @@ let has_tesseract = false;
 // then it is not asked, and the photos go on.
 let tax_page_ask_at = 0;
 
-const merchant_aliases = [
+const MERCHANT_ALIASES = [
     ['47TH PARALLEL', 'nr1'],
     ['AGRIMATCO', 'agrimatco'],
     ['SUPRATEN', 'supraten'],
@@ -111,7 +111,7 @@ async function main()
     }
 
     const ocr_engine = has_tesseract ? 'tesseract' : 'tesseract.js';
-    log(root_uid, 'parser_start', `dir=${format_log_value(dir)} watch=${watch} detector=rembg model=${rembg_model()} ocr=${ocr_engine} qr=wechat,jsqr,zxing`);
+    log(root_uid, 'parser_start', `dir=${format_log_value(dir)} watch=${watch} detector=rembg model=${config.rembg_model} ocr=${ocr_engine} qr=wechat,jsqr,zxing`);
     const state = await load_state(root_uid, dir);
     const settling = new Map();
 
@@ -155,14 +155,14 @@ async function main()
         return;
     }
 
-    log(root_uid, 'watch_begin', `interval=${format_seconds(poll_ms)}`);
+    log(root_uid, 'watch_begin', `interval=${format_seconds(POLL_MS)}`);
     process.on('SIGINT', async function () {
         await shutdown_ocr();
         log(root_uid, 'watch_end_ok', 'signal=SIGINT');
         process.exit(0);
     });
     for (;;) {
-        await sleep(poll_ms);
+        await sleep(POLL_MS);
         await scan(root_uid, dir, state, settling);
     }
 }
@@ -175,15 +175,15 @@ function sleep(ms)
 // Logs <stem>_begin, then <stem>_end_ok or <stem>_end_error with the elapsed time.
 async function log_stage(group_uid, stem, details, fn)
 {
-    const start = performance.now();
+    const time0 = performance.now();
     log(group_uid, `${stem}_begin`, details);
     try {
         const out = await fn();
-        log(group_uid, `${stem}_end_ok`, format_seconds(performance.now() - start));
+        log(group_uid, `${stem}_end_ok`, format_seconds(performance.now() - time0));
         return out;
     }
     catch (error) {
-        log(group_uid, `${stem}_end_error`, `${format_seconds(performance.now() - start)} error=${format_log_value(error.message.split('\n')[0])}`);
+        log(group_uid, `${stem}_end_error`, `${format_seconds(performance.now() - time0)} error=${format_log_value(error.message.split('\n')[0])}`);
         throw error;
     }
 }
@@ -310,7 +310,7 @@ async function blob_from_rembg(group_uid, file, mask_path)
     }
     // The mask has occasionally been unreadable right after rembg exits
     // (truncated write); a full second attempt covers that race.
-    const model = rembg_model();
+    const model = config.rembg_model;
     for (let attempt = 1; attempt <= 2; attempt++) {
         try {
             await log_stage(group_uid, 'rembg_mask', `model=${model} attempt=${attempt}`, () => command_run('rembg', ['i', '-m', model, '-om', file, mask_path]));
@@ -543,7 +543,7 @@ async function decode_qr_place(src, place)
     // Cut out once: a photo of 12 MP takes a second to open.
     const cut = await convert([src, '-auto-orient', '-crop', `${place.w}x${place.h}+${place.x}+${place.y}`, '+repage', '-colorspace', 'Gray', 'png:-']);
     for (const [pre, scale] of variants) {
-        const eff = Math.min(scale, qr_max_long_side/Math.max(place.w, place.h));
+        const eff = Math.min(scale, QR_MAX_LONG_SIDE/Math.max(place.w, place.h));
         const w = Math.round(place.w*eff);
         const h = Math.round(place.h*eff);
         const raw = await convert(['png:-', '-resize', `${w}x${h}!`, ...pre, '-depth', '8', 'rgba:-'], {input: cut});
@@ -622,7 +622,7 @@ async function fetch_with_retry(group_uid, url, headers, attempts)
         }
         catch (error) {
             if (attempt === attempts) {
-                tax_page_ask_at = Date.now() + retry_cooldown_ms;
+                tax_page_ask_at = Date.now() + RETRY_COOLDOWN_MS;
                 throw error;
             }
             log(group_uid, 'mev_fetch_retry', `attempt=${attempt} delay=${format_seconds(attempt*2000)} error=${format_log_value(error.message)}`);
@@ -643,7 +643,7 @@ async function fetch_receipt(group_uid, qr_url, attempts = 3)
             date: old_format[4],
         };
     }
-    const resp = await fetch_with_retry(group_uid, qr_url, {'User-Agent': user_agent, 'Accept-Language': 'ro,en;q=0.7'}, attempts);
+    const resp = await fetch_with_retry(group_uid, qr_url, {'User-Agent': USER_AGENT, 'Accept-Language': 'ro,en;q=0.7'}, attempts);
     out.http_status = resp.status;
     if (resp.ok) {
         const lines = parse_initial_data(await resp.text());
@@ -685,7 +685,7 @@ function parse_ocr_text(text)
             out.merchant = 'FARMACIA';
             break;
         }
-        const alias = merchant_aliases.find(v => upper.includes(v[0]));
+        const alias = MERCHANT_ALIASES.find(v => upper.includes(v[0]));
         if (alias) {
             out.merchant = alias[0];
             break;
@@ -780,7 +780,7 @@ function merchant_slug_from_name(name)
     if (upper.includes('FARMACI')) {
         return 'farmacy';
     }
-    for (const [needle, slug] of merchant_aliases) {
+    for (const [needle, slug] of MERCHANT_ALIASES) {
         if (upper.includes(needle)) {
             return slug;
         }
@@ -854,7 +854,7 @@ async function image_area_of(file)
 async function photo_process(root_uid, dir, cand)
 {
     const group_uid = log_group_spawn(root_uid);
-    const start = performance.now();
+    const time0 = performance.now();
     log(group_uid, 'photo_begin', `name=${format_log_value(cand.name)}`);
 
     let out = null;
@@ -866,8 +866,8 @@ async function photo_process(root_uid, dir, cand)
         // the photos after it are still parsed.
         log(group_uid, 'photo_stage_error', `error=${format_log_value(error.message.trim().split('\n').slice(0, 2).join(' '))}`);
     }
-    await fs_rmf(fs_path_join(dir, converted_file));
-    const elapsed = format_seconds(performance.now() - start);
+    await fs_rmf(fs_path_join(dir, CONVERTED_FILE));
+    const elapsed = format_seconds(performance.now() - time0);
     if (out === null) {
         log(group_uid, 'photo_end_error', `${elapsed} retry_in=${format_seconds(photo_retry_later(cand))}`);
         return out;
@@ -891,7 +891,7 @@ function photo_retry_later(cand)
 {
     const known = retry_by_name.get(cand.name);
     const tries = (known === undefined) ? 1 : (known.tries + 1);
-    const pause_ms = Math.min(retry_cooldown_ms*2**(tries - 1), RETRY_PAUSE_MAX_MS);
+    const pause_ms = Math.min(RETRY_COOLDOWN_MS*2**(tries - 1), RETRY_PAUSE_MAX_MS);
     retry_by_name.set(cand.name, {tries, at: Date.now() + pause_ms, size: cand.size, mtime: cand.mtime});
     return pause_ms;
 }
@@ -945,18 +945,18 @@ async function guess_remove(root_uid, dir, known, target)
 
 async function photo_process_stages(group_uid, dir, name)
 {
-    const tmp = fs_path_join(dir, tmp_file);
+    const tmp = fs_path_join(dir, TMP_FILE);
 
     let file = fs_path_join(dir, name);
     let quad;
     let size;
     try {
-        if (converted_re.test(name)) {
-            const converted = fs_path_join(dir, converted_file);
+        if (CONVERTED_RE.test(name)) {
+            const converted = fs_path_join(dir, CONVERTED_FILE);
             await log_stage(group_uid, 'photo_convert', '', () => convert([`${file}[0]`, '-auto-orient', '-quality', '95', converted]));
             file = converted;
         }
-        quad = await log_stage(group_uid, 'receipt_detect', '', () => find_quad(group_uid, file, fs_path_join(dir, mask_file)));
+        quad = await log_stage(group_uid, 'receipt_detect', '', () => find_quad(group_uid, file, fs_path_join(dir, MASK_FILE)));
         size = await log_stage(group_uid, 'perspective_warp', '', () => warp(file, quad, tmp));
     }
     catch (error) {
@@ -1061,7 +1061,7 @@ async function photo_process_stages(group_uid, dir, name)
 
 async function load_state(root_uid, dir)
 {
-    const file = fs_path_join(dir, state_file);
+    const file = fs_path_join(dir, STATE_FILE);
     if (!(await fs_exists(file))) {
         return {};
     }
@@ -1079,7 +1079,7 @@ async function load_state(root_uid, dir)
 // middle leaves the old one whole.
 async function save_state(root_uid, dir, state)
 {
-    const file = fs_path_join(dir, state_file);
+    const file = fs_path_join(dir, STATE_FILE);
     try {
         await fs_write_json(`${file}.tmp`, state);
         await fs_rename(`${file}.tmp`, file);
@@ -1095,7 +1095,7 @@ async function list_candidates(dir)
 {
     const out = [];
     for (const name of (await fs_readdir(dir)).sort()) {
-        if (name.startsWith('.') || !image_re.test(name) || output_re.test(name)) {
+        if (name.startsWith('.') || !IMAGE_RE.test(name) || OUTPUT_RE.test(name)) {
             continue;
         }
         try {

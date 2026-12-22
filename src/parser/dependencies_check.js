@@ -1,28 +1,37 @@
+const config = require('../../config');
 const format_seconds = require('../helpers/format_seconds');
 const fs_path_join = require('@vbarbarosh/node-helpers/src/fs_path_join');
 const log = require('../helpers/log');
-const rembg_model = require('./rembg_model');
 
 const {execFile} = require('child_process');
 
 async function dependencies_check(group_uid)
 {
-    const model = rembg_model();
+    await qr_scanners_check(group_uid);
+    await rembg_check(group_uid);
+}
 
-    const qr_start = performance.now();
+async function qr_scanners_check(group_uid)
+{
+    const time0 = performance.now();
     log(group_uid, 'dependencies_qr_check_begin');
     try {
         await command_run('python3', [fs_path_join(__dirname, 'qr_wechat.py'), '--check']);
     }
     catch (error) {
-        log(group_uid, 'dependencies_qr_check_end_error', format_seconds(performance.now() - qr_start));
-        throw new Error('Native QR scanners are required and failed their decode check.\n'
-            + `Install opencv-contrib-python-headless and zxing-cpp in the python3 environment.\n${error.message}`);
+        log(group_uid, 'dependencies_qr_check_end_error', format_seconds(performance.now() - time0));
+        throw new Error(`Native QR scanners are required and failed their decode check.
+Install opencv-contrib-python-headless and zxing-cpp in the python3 environment.
+${error.message}`);
     }
-    log(group_uid, 'dependencies_qr_check_end_ok', format_seconds(performance.now() - qr_start));
+    log(group_uid, 'dependencies_qr_check_end_ok', format_seconds(performance.now() - time0));
+}
 
-    // First use may download the model.
-    const rembg_start = performance.now();
+// First use may download the model.
+async function rembg_check(group_uid)
+{
+    const model = config.rembg_model;
+    const time0 = performance.now();
     log(group_uid, 'dependencies_rembg_check_begin', `model=${model}`);
     try {
         // Exercise the actual CLI/backend/model, not merely command presence.
@@ -40,11 +49,12 @@ async function dependencies_check(group_uid)
         }
     }
     catch (error) {
-        log(group_uid, 'dependencies_rembg_check_end_error', format_seconds(performance.now() - rembg_start));
-        throw new Error(`rembg (${model}) is required and failed its model check.\n`
-            + `Install rembg[cpu,cli] and ImageMagick; verify the model can load.\n${error.message}`);
+        log(group_uid, 'dependencies_rembg_check_end_error', format_seconds(performance.now() - time0));
+        throw new Error(`rembg (${model}) is required and failed its model check.
+Install rembg[cpu,cli] and ImageMagick; verify the model can load.
+${error.message}`);
     }
-    log(group_uid, 'dependencies_rembg_check_end_ok', format_seconds(performance.now() - rembg_start));
+    log(group_uid, 'dependencies_rembg_check_end_ok', format_seconds(performance.now() - time0));
 }
 
 function command_run(cmd, args, input, timeout = 15000)
