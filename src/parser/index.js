@@ -5,7 +5,7 @@
 // crops to the receipt, fixes perspective, sharpens, decodes the fiscal QR,
 // fetches the receipt from sift-mev.sfs.md and saves
 // YYYYMMDD_HHMM_merchant_total.jpg + .json. When the QR or the MEV page is
-// unavailable it falls back to OCR (tesseract.js) on the cleaned image; the
+// unavailable it falls back to OCR (tesseract) on the cleaned image; the
 // sidecar records source "mev" or "ocr" and upgrades to mev when the page
 // answers later, or a later photo of the same receipt decodes. Originals are
 // never modified.
@@ -17,8 +17,9 @@
 // The QR is read by the native scanners of qr_wechat.py
 // (pip install opencv-contrib-python-headless zxing-cpp), and by the bundled
 // jsQR/ZXing where those see a code they cannot read; startup requires working
-// native scanners and a working rembg model.
+// native scanners, a working rembg model and tesseract with ron+eng.
 const cli = require('@vbarbarosh/node-helpers/src/cli');
+const command_run = require('../helpers/command_run');
 const config = require('../../config');
 const dependencies_check = require('./dependencies_check');
 const format_log_value = require('../helpers/format_log_value');
@@ -37,9 +38,6 @@ const jsQR = require('jsqr');
 const log = require('../helpers/log');
 const log_group_spawn = require('../helpers/log_group_spawn');
 const zxing = require('@zxing/library');
-
-const {createWorker} = require('tesseract.js');
-const {execFile} = require('child_process');
 
 const USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0';
 const STATE_FILE = '.receipts_state.json';
@@ -70,14 +68,11 @@ const RETRY_PAUSE_MAX_MS = 6*60*60*1000;
 // How long the tax page is asked for a receipt that it says it does not have.
 const TAX_PAGE_WAIT_MAX_MS = 7*24*60*60*1000;
 
-// Preferred engines, each with a built-in fallback: rembg for receipt
-// detection (chroma mask otherwise), native tesseract for OCR (tesseract.js
-// otherwise), the WeChat scanner ahead of jsQR/ZXing for the fiscal QR.
+// Preferred engines, two of them with a built-in fallback: rembg for receipt
+// detection (chroma mask otherwise), the WeChat scanner ahead of jsQR/ZXing for
+// the fiscal QR, tesseract for OCR. All three are checked at startup.
 // zbar was evaluated and rejected: it cannot read these thermal-printed
 // fiscal QRs even where jsQR/ZXing succeed.
-// rembg and the WeChat scanner are checked at startup; tesseract is resolved
-// in main() — CommonJS has no top-level await.
-let has_tesseract = false;
 
 // Out of reach for one photo, the tax page is out of reach for the next: until
 // then it is not asked, and the photos go on.
@@ -88,9 +83,6 @@ const MERCHANT_ALIASES = [
     ['AGRIMATCO', 'agrimatco'],
     ['SUPRATEN', 'supraten'],
 ];
-
-// tesseract.js worker, created lazily by the OCR fallback.
-let ocr_worker = null;
 
 cli(main);
 
@@ -105,13 +97,11 @@ async function main()
     if (args.includes('--check-dependencies')) {
         return;
     }
-    has_tesseract = await is_command_available('tesseract');
     if (process.send) {
         process.send({type: 'parser-ready'});
     }
 
-    const ocr_engine = has_tesseract ? 'tesseract' : 'tesseract.js';
-    log(root_uid, 'parser_start', `dir=${format_log_value(dir)} watch=${watch} detector=rembg model=${config.rembg_model} ocr=${ocr_engine} qr=wechat,jsqr,zxing`);
+    log(root_uid, 'parser_start', `dir=${format_log_value(dir)} watch=${watch} detector=rembg model=${config.rembg_model} ocr=tesseract qr=wechat,jsqr,zxing`);
     const state = await load_state(root_uid, dir);
     const settling = new Map();
 
@@ -150,14 +140,12 @@ async function main()
     await scan(root_uid, dir, state, settling);
 
     if (!watch) {
-        await shutdown_ocr();
         log(root_uid, 'parser_done');
         return;
     }
 
     log(root_uid, 'watch_begin', `interval=${format_seconds(POLL_MS)}`);
-    process.on('SIGINT', async function () {
-        await shutdown_ocr();
+    process.on('SIGINT', function () {
         log(root_uid, 'watch_end_ok', 'signal=SIGINT');
         process.exit(0);
     });
@@ -188,45 +176,9 @@ async function log_stage(group_uid, stem, details, fn)
     }
 }
 
-// Run a child process, resolving with its stdout as a Buffer. Child stderr is
-// captured, kept out of the tool's log stream, and attached to the error on
-// failure. opts.input is written to the child's stdin.
-function command_run(cmd, args, opts = {})
-{
-    return new Promise(function (resolve, reject) {
-        const child = execFile(cmd, args, {maxBuffer: 256*1024*1024, encoding: 'buffer'}, function (error, stdout, stderr) {
-            if (error) {
-                error.stderr = stderr ? stderr.toString() : '';
-                reject(error);
-            }
-            else {
-                resolve(stdout);
-            }
-        });
-        // The child may exit before reading stdin.
-        child.stdin.on('error', ignore);
-        child.stdin.end(opts.input);
-    });
-}
-
-function ignore()
-{
-}
-
 function convert(args, opts)
 {
     return command_run('convert', args, opts);
-}
-
-async function is_command_available(cmd)
-{
-    try {
-        await command_run('which', [cmd]);
-        return true;
-    }
-    catch {
-        return false;
-    }
 }
 
 // ---- receipt detection ----
@@ -657,23 +609,6 @@ async function fetch_receipt(group_uid, qr_url, attempts = 3)
 
 // ---- OCR fallback (used when the QR or the MEV page is unavailable) ----
 
-async function get_ocr_worker(group_uid)
-{
-    if (ocr_worker === null) {
-        // The first run downloads language data.
-        ocr_worker = await log_stage(group_uid, 'ocr_worker_load', '', () => createWorker('eng', 1, {cachePath: __dirname}));
-    }
-    return ocr_worker;
-}
-
-async function shutdown_ocr()
-{
-    if (ocr_worker !== null) {
-        await ocr_worker.terminate();
-        ocr_worker = null;
-    }
-}
-
 function parse_ocr_text(text)
 {
     const out = {merchant: null, total: null, total_confirmed: false, date: null, time: null};
@@ -730,16 +665,11 @@ function parse_ocr_text(text)
     return out;
 }
 
-async function recognize_text(group_uid, input)
+async function recognize_text(input)
 {
-    if (has_tesseract) {
-        const from_file = (typeof input === 'string');
-        const text = await command_run('tesseract', [from_file ? input : '-', 'stdout', '-l', 'ron+eng', '--psm', '4'], from_file ? {} : {input});
-        return text.toString();
-    }
-    const worker = await get_ocr_worker(group_uid);
-    const {data} = await worker.recognize(input);
-    return data.text;
+    const from_file = (typeof input === 'string');
+    const text = await command_run('tesseract', [from_file ? input : '-', 'stdout', '-l', 'ron+eng', '--psm', '4'], from_file ? {} : {input});
+    return text.toString();
 }
 
 async function ocr_receipt(group_uid, tmp, reason, orientations)
@@ -755,7 +685,7 @@ async function ocr_receipt_attempts(group_uid, tmp, reason, orientations)
         for (const pre of attempts) {
             const args = [...rotate, ...pre];
             const input = (args.length === 0) ? tmp : await convert([tmp, ...args, 'png:-']);
-            const text = await recognize_text(group_uid, input);
+            const text = await recognize_text(input);
             const ocr = parse_ocr_text(text);
             if (!ocr.merchant || (ocr.total === null) || !ocr.date || !ocr.time) {
                 continue;

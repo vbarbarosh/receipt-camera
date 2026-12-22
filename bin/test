@@ -23,8 +23,8 @@ cd $scriptdir/..
 
 # The parser tests need rembg, the native QR scanners and tesseract, so all
 # of them run in the image bin/build makes. The working tree's config/ and src/
-# (with the node_modules bin/configure installs) are mounted over the image's: a
-# code change is tested without a rebuild, and the *.jpg fixtures are there.
+# are mounted over the image's: a code change is tested without a rebuild, and
+# the *.jpg fixtures are there.
 if ! docker image inspect receipt-camera >/dev/null 2>&1; then
     echo "receipt-camera image not found; run bin/build first" >&2
     exit 1

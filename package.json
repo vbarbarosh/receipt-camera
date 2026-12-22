@@ -4,6 +4,8 @@
   "description": "Point your phone at a receipt, and a clean, straightened, named copy of the photo lands in a folder on your laptop",
   "license": "MIT",
   "dependencies": {
-    "@vbarbarosh/node-helpers": "^3.80.1"
+    "@vbarbarosh/node-helpers": "^3.80.1",
+    "@zxing/library": "^0.23.0",
+    "jsqr": "^1.4.0"
   }
 }

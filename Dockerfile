@@ -52,11 +52,7 @@ RUN python3 -m venv /opt/venv \
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-COPY src/http/package.json src/http/package-lock.json src/http/
-COPY src/parser/package.json src/parser/package-lock.json src/parser/
 RUN npm ci --omit=dev \
-    && npm ci --omit=dev --prefix src/http \
-    && npm ci --omit=dev --prefix src/parser \
     && npm cache clean --force
 
 COPY bin/ bin/

@@ -27,6 +27,13 @@ function main()
             checks++;
         }
         fake_write(root, 'python3', 'exit 0');
+        // The language is the value of -l: one of the two is not there.
+        fake_write(root, 'tesseract', 'test "$4" = ron || exit 1');
+        for (const entry of entries) {
+            refusal_check(root, entry, env, /tesseract is required/);
+            checks++;
+        }
+        fake_write(root, 'tesseract', 'exit 0');
         fake_write(root, 'rembg', 'echo "broken backend" >&2; exit 1');
         for (const entry of entries) {
             refusal_check(root, entry, env, /rembg \(u2net\) is required/);
