@@ -13,6 +13,10 @@
 # one; a newer one is a new line here. Debian's own packages are the build day's.
 
 # ---- stage 1: the apk (JDK 25 + Android build-tools, downloaded by bin/configure)
+#
+# Signed with src/android/keystore, which bin/build has made by now. A docker
+# build without that file signs with a key of its own, and a phone that has the
+# app refuses this one as an update.
 
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS apk
 

@@ -21,5 +21,10 @@ apk itself and opens the system installer — two taps, no browser. Publishing a
 update = raise `versionCode` in AndroidManifest.xml, run `bin/build`, start
 `bin/run` again: the image holds its own apk. A server run from the sources
 offers the app once `receipt-camera.apk` **and** `apk-version.txt` are copied
-from `src/android/` into `src/http/public/`. The `keystore` file must never be
-lost — updates only install over the old version when signed with the same key.
+from `src/android/` into `src/http/public/`.
+
+The first `bin/build` makes the key that signs the app, `src/android/keystore`.
+It stays on the laptop and out of git: whoever has it can make an update that the
+phone takes for yours. Keep a copy of it, for a phone installs an update only when
+the same key signed it; under a new key the app is uninstalled once and installed
+again, after it has sent the photos that wait.
