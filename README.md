@@ -27,7 +27,7 @@ Full documentation: **[docs/](docs)**
 * [Server](docs/server.md) — ports, folders, running pieces separately
 * [Phone](docs/phone.md) — one-time setup and daily use
 * [Android app](docs/android.md) — one-tap capture, updates, keystore
-* [Troubleshooting](docs/troubleshooting.md)
+* [Troubleshooting](docs/troubleshooting.md) — a stale page, a laptop out of reach, where to look first
 
 ## License
 
