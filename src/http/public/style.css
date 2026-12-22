@@ -104,9 +104,11 @@ main {
     justify-content: center;
     gap: 12px;
     padding: 24px 48px;
+    border: none;
     border-radius: 48px;
     background: var(--accent);
     color: #ffffff;
+    font-family: inherit;
     font-size: 20px;
     font-weight: 600;
     cursor: pointer;
@@ -165,7 +167,10 @@ main {
     align-items: center;
     justify-content: center;
     gap: 10px;
+    border: none;
+    background: none;
     color: var(--fg);
+    font-family: inherit;
     font-size: 20px;
     font-weight: 600;
     cursor: pointer;

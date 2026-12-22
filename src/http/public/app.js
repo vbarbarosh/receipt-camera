@@ -1,15 +1,17 @@
 import make_outbox from './make_outbox.js';
 import make_photo_store from './make_photo_store.js';
 
-const version = 17;
+const version = 18;
 const SEND_TIMEOUT_MS = 60000;
 
 const apk_link = document.getElementById('apk_link');
 const file_input = document.getElementById('file_input');
 const next = document.getElementById('next');
 const next_count = document.getElementById('next_count');
+const next_tap = document.getElementById('next_tap');
 const refused_list = document.getElementById('refused');
 const status = document.getElementById('status');
+const take = document.getElementById('take');
 const theme_toggle = document.getElementById('theme_toggle');
 const toast = document.getElementById('toast');
 
@@ -38,7 +40,10 @@ function main()
         }
     });
 
-    // the label tap is the user gesture that unlocks audio for the later save sound
+    take.addEventListener('click', camera_open);
+    next_tap.addEventListener('click', camera_open);
+
+    // the tap on a button is the user gesture that unlocks audio for the later save sound
     file_input.addEventListener('click', function () {
         if (audio_context === null) {
             audio_context = new AudioContext();
@@ -61,11 +66,17 @@ function main()
 
     document.getElementById('done').addEventListener('click', function () {
         next.hidden = true;
+        take.focus();
     });
 
     report('page-loaded', navigator.userAgent);
     load_shutter_sound();
     refresh_apk_link();
+}
+
+function camera_open()
+{
+    file_input.click();
 }
 
 // the link to the app, shown only where the laptop has one to give
@@ -280,5 +291,6 @@ function reopen_camera()
     catch {
         report('auto-reopen-blocked', 'showing tap-anywhere overlay');
         next.hidden = false;
+        next_tap.focus();
     }
 }

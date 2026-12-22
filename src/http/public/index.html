@@ -43,13 +43,13 @@
     </header>
 
     <main>
-        <label id="take" for="file_input">
+        <button id="take" type="button">
             <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
                 <circle cx="12" cy="13" r="4"></circle>
             </svg>
             <span>Take picture</span>
-        </label>
+        </button>
         <div id="status">photo uploads after you confirm the shot</div>
         <ul id="refused"></ul>
         <a id="apk_link" href="receipt-camera.apk" hidden>install the native app (one-tap capture)</a>
@@ -58,10 +58,10 @@
     <input id="file_input" type="file" accept="image/*" capture="environment" hidden>
 
     <div id="next" hidden>
-        <label id="next_tap" for="file_input">
+        <button id="next_tap" type="button">
             <span>tap anywhere for next receipt</span>
             <span id="next_count"></span>
-        </label>
+        </button>
         <button id="done" type="button">done</button>
     </div>
 
