@@ -1,13 +1,20 @@
-const version = 15;
+import make_outbox from './make_outbox.js';
+import make_photo_store from './make_photo_store.js';
+
+const version = 16;
+const SEND_TIMEOUT_MS = 60000;
 
 const file_input = document.getElementById('file_input');
 const next = document.getElementById('next');
 const next_count = document.getElementById('next_count');
+const refused_list = document.getElementById('refused');
 const status = document.getElementById('status');
 const theme_toggle = document.getElementById('theme_toggle');
 const toast = document.getElementById('toast');
 
 let audio_context = null;
+let is_waiting = false;
+let photo_store = null;
 let saved_count = 0;
 let shutter_buffer = null;
 let toast_timer = null;
@@ -40,12 +47,15 @@ function main()
         }
     });
 
-    file_input.addEventListener('change', function () {
-        for (const file of file_input.files) {
-            upload(file);
-        }
+    // The camera's photo exists nowhere but in this input: it is kept on the
+    // phone first, and sent from there.
+    const outbox_opening = outbox_open();
+    file_input.addEventListener('change', async function () {
+        const files = [...file_input.files];
         file_input.value = '';
         reopen_camera();
+        const outbox = await outbox_opening;
+        await outbox.add(files);
     });
 
     document.getElementById('done').addEventListener('click', function () {
@@ -133,32 +143,107 @@ function play_shutter()
 
 // upload
 
-async function upload(blob)
+// Photos of the last time, not sent before the page was closed, go first. The
+// laptop is asked again at once when the wifi or the page comes back.
+async function outbox_open()
 {
-    status.textContent = 'uploading…';
-    try {
-        const res = await fetch('upload', {
-            body: blob,
-            headers: {'content-type': blob.type},
-            method: 'POST',
-        });
-        const result = await res.json();
-        if (result.saved === undefined) {
-            throw new Error(result.message);
+    photo_store = await make_photo_store();
+    const out = make_outbox({store: photo_store, send: photo_upload, on_change: refresh_outbox});
+    window.addEventListener('online', out.resume);
+    document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) {
+            out.resume();
         }
+    });
+    refresh_refused();
+    out.resume();
+    return out;
+}
+
+async function photo_upload(blob)
+{
+    const response = await fetch('upload', {
+        body: blob,
+        headers: {'content-type': blob.type},
+        method: 'POST',
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    });
+    const answer = await response.json();
+    if (answer.saved === undefined) {
+        // Only the laptop's own no is a refusal: some other machine may answer on its address.
+        const error = new Error(answer.message);
+        error.is_refusal = (response.status >= 400) && (response.status < 500) && (answer.request_uid !== undefined);
+        throw error;
+    }
+    return answer;
+}
+
+function refresh_outbox({state, waiting, in_memory, answer, message})
+{
+    if (state === 'saved') {
         saved_count += 1;
         play_shutter();
-        if (navigator.vibrate) {
-            navigator.vibrate(40);
-        }
-        show_toast(`saved ${result.saved} · ${result.kb} kB`);
-        status.textContent = `${saved_count} saved this session`;
-        next_count.textContent = `${saved_count} saved`;
+        vibrate(40);
+        show_toast(`saved ${answer.saved} · ${answer.kb} kB`);
     }
-    catch (error) {
-        report('upload-failed', error.message);
-        show_toast(`upload failed: ${error.message}`);
-        status.textContent = 'upload failed — try again';
+    if (state === 'refused') {
+        report('upload-refused', message);
+        show_toast(`the laptop refused a photo: ${message}`);
+        refresh_refused();
+    }
+    if ((state === 'waiting') && !is_waiting) {
+        report('upload-waiting', message);
+        vibrate([80, 60, 80]);
+    }
+    if (state !== 'sending') {
+        is_waiting = (state === 'waiting');
+    }
+
+    const words = [];
+    if (saved_count > 0) {
+        words.push(`${saved_count} saved`);
+    }
+    if (is_waiting) {
+        words.push((waiting === 1) ? '1 photo waits for the laptop' : `${waiting} photos wait for the laptop`);
+        if (in_memory > 0) {
+            words.push('keep this page open');
+        }
+    }
+    else if (waiting > 0) {
+        words.push((waiting === 1) ? 'sending…' : `sending… ${waiting} to go`);
+    }
+    for (const element of [status, next_count]) {
+        element.textContent = words.join(' · ');
+        element.classList.toggle('waiting', is_waiting);
+    }
+}
+
+// A refused photo is still only on this phone: it can be saved to its files.
+async function refresh_refused()
+{
+    const photos = await photo_store.refused();
+    refused_list.replaceChildren(...photos.map(refused_item_make));
+}
+
+function refused_item_make(photo)
+{
+    const link = document.createElement('a');
+    link.download = 'receipt.jpg';
+    link.href = URL.createObjectURL(photo.blob);
+    link.textContent = 'save it to this phone';
+    link.addEventListener('click', async function () {
+        await photo_store.remove(photo.id);
+        setTimeout(refresh_refused, 1000);
+    });
+    const out = document.createElement('li');
+    out.append(`refused by the laptop: ${photo.refused} · `, link);
+    return out;
+}
+
+function vibrate(pattern)
+{
+    if (navigator.vibrate) {
+        navigator.vibrate(pattern);
     }
 }
 
