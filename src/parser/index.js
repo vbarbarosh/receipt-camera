@@ -14,10 +14,10 @@
 // lines, one group per photo.
 // State lives in <dir>/.receipts_state.json; photos where every extraction
 // route failed are flagged once and skipped until their file changes.
-// The QR is read by qr_wechat.py first when its scanners are installed
-// (pip install opencv-contrib-python-headless zxing-cpp) and by the bundled
-// jsQR/ZXing for difficult images; startup requires working native scanners
-// and a working rembg model.
+// The QR is read by the native scanners of qr_wechat.py
+// (pip install opencv-contrib-python-headless zxing-cpp), and by the bundled
+// jsQR/ZXing where those see a code they cannot read; startup requires working
+// native scanners and a working rembg model.
 const cli = require('@vbarbarosh/node-helpers/src/cli');
 const dependencies_check = require('./dependencies_check');
 const format_log_value = require('../helpers/format_log_value');
@@ -53,9 +53,9 @@ const poll_ms = 3000;
 const retry_cooldown_ms = 60000;
 const mask_file = '.receipts_mask.png';
 const wechat_helper = fs_path_join(__dirname, 'qr_wechat.py');
-// RGBA of the long side squared stays inside command_run()'s 256 MB stdout
-// buffer at 6000px; past that a variant would be truncated rather than decoded.
-const qr_max_long_side = 6000;
+// A place where a code was seen is enlarged up to this and no further: the
+// code's modules are then some 20 px wide, and more shows nothing new.
+const qr_max_long_side = 1500;
 
 // The tax page answers in well under a second; one that hangs must not hold
 // the photos behind it.
@@ -508,50 +508,48 @@ function decode_qr_buffer(buf, w, h)
     return null;
 }
 
-// The WeChat scanner reads the file itself and needs no variant sweep, so it
-// runs first: on this corpus it alone decodes most receipts, and a hit here
-// skips the nine convert() passes below.
-async function decode_qr_wechat(src)
+// Most codes are read by the native scanners. Some that they see but cannot
+// read, jsQR or ZXing can; over a whole photo that search takes a minute and
+// more and finds nothing else, so it goes only where a code was seen. The
+// photo itself is asked too, for the crop may have cut its code off.
+async function decode_qr(group_uid, crop, photo)
 {
-    try {
-        const hit = JSON.parse((await command_run('python3', [wechat_helper, src])).toString());
-        if (!is_receipt_url(hit.url)) {
-            return null;
+    for (const args of [[crop], ['--plain', photo]]) {
+        const src = args.at(-1);
+        const {url, tl, tr, seen = []} = JSON.parse((await command_run('python3', [wechat_helper, ...args])).toString());
+        if ((url !== undefined) && is_receipt_url(url)) {
+            return {url, rot: quarter_turns_from_axis(tl, tr)};
         }
-        return {url: hit.url, rot: quarter_turns_from_axis(hit.tl, hit.tr)};
+        if (seen.length > 0) {
+            log(group_uid, 'qr_seen_unread', `places=${JSON.stringify(seen)}`);
+        }
+        for (const place of seen) {
+            const decoded = await decode_qr_place(src, place);
+            if (decoded !== null) {
+                return decoded;
+            }
+        }
     }
-    catch {
-        return null;
-    }
+    return null;
 }
 
-async function decode_qr(sources)
+async function decode_qr_place(src, place)
 {
     const variants = [
         [[], 1], [[], 2], [['-level', '20%,80%'], 2], [['-threshold', '55%'], 2],
         [['-level', '30%,70%'], 3], [['-threshold', '45%'], 3], [['-threshold', '60%'], 3],
         [['-lat', '25x25+5%'], 2], [['-sharpen', '0x2'], 2],
     ];
-    for (const src of sources) {
-        const decoded = await decode_qr_wechat(src);
+    // Cut out once: a photo of 12 MP takes a second to open.
+    const cut = await convert([src, '-auto-orient', '-crop', `${place.w}x${place.h}+${place.x}+${place.y}`, '+repage', '-colorspace', 'Gray', 'png:-']);
+    for (const [pre, scale] of variants) {
+        const eff = Math.min(scale, qr_max_long_side/Math.max(place.w, place.h));
+        const w = Math.round(place.w*eff);
+        const h = Math.round(place.h*eff);
+        const raw = await convert(['png:-', '-resize', `${w}x${h}!`, ...pre, '-depth', '8', 'rgba:-'], {input: cut});
+        const decoded = decode_qr_buffer(raw, w, h);
         if (decoded !== null) {
             return decoded;
-        }
-        const [w0, h0] = (await convert([src, '-auto-orient', '-format', '%w %h', 'info:'])).toString().split(' ').map(Number);
-        for (const [pre, scale] of variants) {
-            const eff = Math.min(scale, qr_max_long_side/Math.max(w0, h0));
-            const w = Math.round(w0*eff);
-            const h = Math.round(h0*eff);
-            try {
-                const raw = await convert([src, '-auto-orient', '-colorspace', 'Gray', '-resize', `${w}x${h}!`, ...pre, '-depth', '8', 'rgba:-']);
-                const decoded = decode_qr_buffer(raw, w, h);
-                if (decoded !== null) {
-                    return decoded;
-                }
-            }
-            catch {
-                // try next variant
-            }
         }
     }
     return null;
@@ -967,7 +965,7 @@ async function photo_process_stages(group_uid, dir, name)
     log(group_uid, 'receipt_straightened', `size=${size.w}x${size.h}`);
 
     let receipt = null;
-    const decoded = await log_stage(group_uid, 'qr_decode', '', () => decode_qr([tmp, file]));
+    const decoded = await log_stage(group_uid, 'qr_decode', '', () => decode_qr(group_uid, tmp, file));
     if (decoded === null) {
         // No QR to orient by: a landscape result must be sideways; portrait may
         // still be upside down — let OCR pick the orientation that parses.

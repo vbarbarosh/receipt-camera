@@ -91,6 +91,10 @@ function no_receipt_check({output, records_by_name, urls})
     assert.match(output, /\[photo_stage_error\] error=".*1-moved-away\.jpg/);
     assert.match(output, /\[photo_end_error\] \S+ retry_in=60\.000s/);
     assert.match(output, /\[photo_end_error\] \S+ status=failed reason="qr\/mev\/ocr all failed"/);
+    // No fiscal QR on the shop's photo, and none was looked for at length.
+    const seconds = output.match(/\[qr_decode_end_ok\] ([0-9.]+)s\n\S+\[ocr_begin\]/)[1];
+    assert.ok(Number(seconds) < 6, `the QR was looked for ${seconds}s`);
+    assert.doesNotMatch(output, /\[qr_seen_unread\]/);
     assert.deepEqual(Object.keys(records_by_name), ['20261221_1410_brutarie_18'], output);
     // The shop's address was not opened.
     assert.deepEqual(urls, [`${TAX_SITE}/BAKERY`]);

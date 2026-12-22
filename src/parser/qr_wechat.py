@@ -14,8 +14,12 @@
 #
 # Between them they cover every receipt either one can read.
 #
-#   qr_wechat.py --check          exit 0 when both scanners are available
-#   qr_wechat.py <image>          print {"url","tl","tr"} on stdout, exit 1 if unread
+#   qr_wechat.py --check            exit 0 when both scanners are available
+#   qr_wechat.py [--plain] <image>  print {"url","tl","tr"}, or {"seen": [places]}
+#
+# A place is where a code was seen though no scanner could read it, a box
+# {"x","y","w","h"} with some paper around it: index.js looks closer there.
+# --plain leaves the INKED looks out: on a 12 MP photo each takes four seconds.
 #
 # Needs opencv-contrib-python-headless (plain opencv-python has no
 # cv2.wechat_qrcode) and zxing-cpp. WeChat runs without its Caffe models: they
@@ -25,6 +29,11 @@ import json
 from pathlib import Path
 import sys
 from urllib.parse import urlsplit
+
+# the long side WeChat is given, in pixels. It looks at every spot that may be a
+# code, and the grain of a 12 MP photo is full of them: over a minute for one
+# look, and no code more than at this size
+WECHAT_MAX_SIDE = 2000
 
 # scales to feed zxing-cpp, relative to the source; a code missed at one
 # sampling grid is often clean at another
@@ -54,12 +63,15 @@ def hit(url, tl, tr):
 
 
 def read_wechat(cv2, image, accept=is_receipt_url):
-    texts, corners = cv2.wechat_qrcode.WeChatQRCode().detectAndDecode(image)
+    scale = min(1.0, WECHAT_MAX_SIDE / max(image.shape))
+    scaled = image if scale == 1.0 else cv2.resize(image, None, fx=scale, fy=scale,
+                                                   interpolation=cv2.INTER_AREA)
+    texts, corners = cv2.wechat_qrcode.WeChatQRCode().detectAndDecode(scaled)
     for text, quad in zip(texts, corners):
         # corners run top-left, top-right, bottom-right, bottom-left in the
         # code's own frame, so tl->tr carries the rotation index.js needs
         if accept(text):
-            return hit(text, quad[0], quad[1])
+            return hit(text, quad[0] / scale, quad[1] / scale)
     return None
 
 
@@ -90,10 +102,44 @@ def fill_ink(cv2, numpy, image, cut, radius):
     return cv2.cvtColor(cv2.morphologyEx(bw, cv2.MORPH_OPEN, disk), cv2.COLOR_GRAY2BGR)
 
 
-def variants(cv2, numpy, image):
+def variants(cv2, numpy, image, inked=True):
     yield image
-    for cut, radius in INKED:
+    for cut, radius in INKED if inked else ():
         yield fill_ink(cv2, numpy, image, cut, radius)
+
+
+# No specks, no lines of text, and one place once. A code that was read and is
+# not the fiscal one, a shop's own, is no such place.
+def places_seen(cv2, numpy, zxingcpp, image):
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    height, width = gray.shape
+    read, unread = [], []
+    for binarizer in (zxingcpp.Binarizer.LocalAverage, zxingcpp.Binarizer.GlobalHistogram):
+        for code in zxingcpp.read_barcodes(gray, formats=zxingcpp.BarcodeFormat.QRCode,
+                                           binarizer=binarizer, return_errors=True):
+            at = code.position
+            quad = [(p.x, p.y) for p in (at.top_left, at.top_right, at.bottom_right, at.bottom_left)]
+            (read if code.valid else unread).append(quad)
+    found, points = cv2.QRCodeDetector().detect(gray)
+    if found:
+        unread += [quad.tolist() for quad in points]
+
+    out = []
+    known = [(*numpy.min(quad, axis=0), *numpy.max(quad, axis=0)) for quad in read]
+    for quad in unread:
+        (left, top), (right, bottom) = numpy.min(quad, axis=0), numpy.max(quad, axis=0)
+        w, h = right - left, bottom - top
+        x, y = (left + right) / 2, (top + bottom) / 2
+        if min(w, h) < 60 or max(w, h) > 2 * min(w, h):
+            continue
+        if any(x0 < x < x1 and y0 < y < y1 for x0, y0, x1, y1 in known):
+            continue
+        known.append((left, top, right, bottom))
+        margin = max(w, h) / 4
+        x0, y0 = int(max(left - margin, 0)), int(max(top - margin, 0))
+        x1, y1 = int(min(right + margin, width)), int(min(bottom + margin, height))
+        out.append({'x': x0, 'y': y0, 'w': x1 - x0, 'h': y1 - y0})
+    return out
 
 
 def main():
@@ -118,17 +164,22 @@ def main():
                 raise RuntimeError(label + ' failed the QR decode self-test')
         return 0
 
-    image = cv2.imread(args[0])
+    image = cv2.imread(args[-1])
     if image is None:
-        return 1
+        if not Path(args[-1]).exists():
+            return 1
+        # a format OpenCV does not know: its straightened copy was asked first
+        print(json.dumps({'seen': []}))
+        return 0
 
-    for variant in variants(cv2, numpy, image):
+    for variant in variants(cv2, numpy, image, inked=args[0] != '--plain'):
         for read in (read_wechat, lambda c, i: read_zxing(c, zxingcpp, i)):
             out = read(cv2, variant)
             if out is not None:
                 print(json.dumps(out))
                 return 0
-    return 1
+    print(json.dumps({'seen': places_seen(cv2, numpy, zxingcpp, image)}))
+    return 0
 
 
 if __name__ == '__main__':
