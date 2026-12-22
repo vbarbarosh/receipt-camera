@@ -8,8 +8,7 @@ script=`realpath $0`
 scriptdir=`dirname $script`
 scriptname=`basename $script`
 
-BLACK="\e[30m" RED="\e[31m" GREEN="\e[32m" YELLOW="\e[33m" BLUE="\e[34m"
-PURPLE="\e[35m" CYAN="\e[36m" WHITE="\e[37m" RESET="\e[0m"
+RED="\e[31m" GREEN="\e[32m" RESET="\e[0m"
 
 EXIT_MESSAGE="${RED}src/android/bin/configure failed${RESET}"
 
