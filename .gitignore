@@ -3,5 +3,7 @@ src/android/build/
 src/android/toolchain/
 src/android/receipt-camera.apk
 src/android/receipt-camera.apk.idsig
+src/http/public/apk-version.txt
+src/http/public/receipt-camera.apk
 src/http/receipts/
 src/android/keystore

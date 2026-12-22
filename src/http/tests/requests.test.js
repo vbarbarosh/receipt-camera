@@ -62,6 +62,10 @@ async function odd_paths_check()
 {
     assert.equal((await fetch(`${base_url}/`)).status, 200);
     assert.equal((await fetch(`${base_url}//`)).status, 404);
+    // The version answers, and says 0 only when there is no app to install.
+    const has_apk = (await fetch(`${base_url}/receipt-camera.apk`)).status === 200;
+    const version = await (await fetch(`${base_url}/apk-version.txt`)).text();
+    assert.equal(Number(version) > 0, has_apk, version);
     const missing = await fetch(`${base_url}/no-such-file?token=1`);
     const reply = await missing.json();
     assert.equal(missing.status, 404);

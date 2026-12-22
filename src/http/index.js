@@ -29,6 +29,7 @@ const MAX_REPORT_BYTES = 16*1024;
 // A phone.log of this size moves aside to phone.1.log, over the one there, so
 // that the two are all the reports ever take.
 const MAX_PHONE_LOG_BYTES = 5*1024*1024;
+const APK_NAME = 'receipt-camera.apk';
 
 const mime_by_ext = {
     '.apk': 'application/vnd.android.package-archive',
@@ -85,6 +86,10 @@ async function request_route(req, res)
     }
     if ((req.method === 'POST') && (req.url === '/client-log')) {
         await client_log_post(req, res);
+        return;
+    }
+    if (req.url === '/apk-version.txt') {
+        await apk_version_get(req, res);
         return;
     }
     await static_get(req, res);
@@ -152,6 +157,18 @@ async function client_log_post(req, res)
     await phone_log_append(`[${new Date().toISOString()}][${group_uid}][phone_report] ${details}\n`);
     res.writeHead(204);
     res.end();
+}
+
+// GET /apk-version.txt
+// The version of the app this server has to install, 0 when it has none: run
+// from the sources it has no built app. The app on the phone asks this first,
+// to know that the laptop is there.
+async function apk_version_get(req, res)
+{
+    const has_apk = await is_file(fs_path_join(public_dir, APK_NAME));
+    const version = has_apk ? await fs_read_buffer(fs_path_join(public_dir, 'apk-version.txt')) : '0\n';
+    res.writeHead(200, {'cache-control': 'no-store', 'content-type': 'text/plain'});
+    res.end(version);
 }
 
 // GET /<path>

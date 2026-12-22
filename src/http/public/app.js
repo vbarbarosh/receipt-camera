@@ -1,9 +1,10 @@
 import make_outbox from './make_outbox.js';
 import make_photo_store from './make_photo_store.js';
 
-const version = 16;
+const version = 17;
 const SEND_TIMEOUT_MS = 60000;
 
+const apk_link = document.getElementById('apk_link');
 const file_input = document.getElementById('file_input');
 const next = document.getElementById('next');
 const next_count = document.getElementById('next_count');
@@ -64,6 +65,19 @@ function main()
 
     report('page-loaded', navigator.userAgent);
     load_shutter_sound();
+    refresh_apk_link();
+}
+
+// the link to the app, shown only where the laptop has one to give
+async function refresh_apk_link()
+{
+    try {
+        const res = await fetch('apk-version.txt');
+        apk_link.hidden = !(Number(await res.text()) > 0);
+    }
+    catch (error) {
+        report('no-apk-version', error.message);
+    }
 }
 
 // diagnostics: every event lands in the server console on the laptop
