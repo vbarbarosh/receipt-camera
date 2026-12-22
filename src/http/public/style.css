@@ -77,11 +77,11 @@ h1 {
     display: none;
 }
 
-:root[data-theme="dark"] .icon-sun {
+:root[data-theme="light"] .icon-sun {
     display: block;
 }
 
-:root[data-theme="light"] .icon-moon {
+:root[data-theme="dark"] .icon-moon {
     display: block;
 }
 

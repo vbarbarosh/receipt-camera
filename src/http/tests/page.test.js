@@ -15,6 +15,7 @@ async function main()
     keyboard_check(html);
     contrast_check(css);
     spoken_check(html);
+    theme_icon_check(css);
     console.log('Passed: the page keeps its promises');
 }
 
@@ -30,6 +31,13 @@ function spoken_check(html)
 {
     assert.match(html, /<div id="status" role="status">/);
     assert.match(html, /<ul id="refused" aria-live="polite">/);
+}
+
+// The switch shows the theme that is on: the sun in light, the moon in dark.
+function theme_icon_check(css)
+{
+    assert.match(css, /:root\[data-theme="light"\] \.icon-sun \{\n    display: block;/);
+    assert.match(css, /:root\[data-theme="dark"\] \.icon-moon \{\n    display: block;/);
 }
 
 // White on the button's blue, in both themes: 4.5 to 1 or more (WCAG 1.4.3).

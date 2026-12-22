@@ -1,7 +1,7 @@
 import make_outbox from './make_outbox.js';
 import make_photo_store from './make_photo_store.js';
 
-const version = 20;
+const version = 21;
 const SEND_TIMEOUT_MS = 60000;
 
 const apk_link = document.getElementById('apk_link');
