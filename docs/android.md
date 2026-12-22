@@ -18,7 +18,8 @@ no room to keep a shot sends it at once, and says so when that fails.
 
 When the server holds a newer apk, the app offers "Update now": it downloads the
 apk itself and opens the system installer — two taps, no browser. Publishing an
-update = run `bin/build` (bump `versionCode` in AndroidManifest.xml first), then
-copy the fresh `receipt-camera.apk` **and** `apk-version.txt` into
-`src/http/public/`. The `keystore` file must never be lost — updates only install
-over the old version when signed with the same key.
+update = raise `versionCode` in AndroidManifest.xml, run `bin/build`, start
+`bin/run` again: the image holds its own apk. A server run from the sources
+offers the app once `receipt-camera.apk` **and** `apk-version.txt` are copied
+from `src/android/` into `src/http/public/`. The `keystore` file must never be
+lost — updates only install over the old version when signed with the same key.
