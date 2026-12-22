@@ -43,6 +43,7 @@ const mime_by_ext = {
 
 const ext_by_mime = {
     'image/heic': '.heic',
+    'image/heif': '.heif',
     'image/jpeg': '.jpg',
     'image/png': '.png',
     'image/webp': '.webp',

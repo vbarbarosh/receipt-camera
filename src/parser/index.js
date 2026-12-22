@@ -45,7 +45,10 @@ const user_agent = 'Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Fir
 const state_file = '.receipts_state.json';
 const tmp_file = '.receipts_tmp.jpg';
 const output_re = /^\d{8}_\d{4}_[a-z0-9]+_\d+(_\d+)?\.jpe?g$/;
-const image_re = /\.(jpe?g|png)$/i;
+const image_re = /\.(heic|heif|jpe?g|png|webp)$/i;
+// Of these a JPEG is made first: rembg and the QR scanners do not read HEIC.
+const converted_re = /\.(heic|heif|webp)$/i;
+const converted_file = '.receipts_source.jpg';
 const poll_ms = 3000;
 const retry_cooldown_ms = 60000;
 const mask_file = '.receipts_mask.png';
@@ -865,6 +868,7 @@ async function photo_process(root_uid, dir, cand)
         // the photos after it are still parsed.
         log(group_uid, 'photo_stage_error', `error=${format_log_value(error.message.trim().split('\n').slice(0, 2).join(' '))}`);
     }
+    await fs_rmf(fs_path_join(dir, converted_file));
     const elapsed = format_seconds(performance.now() - start);
     if (out === null) {
         log(group_uid, 'photo_end_error', `${elapsed} retry_in=${format_seconds(photo_retry_later(cand))}`);
@@ -943,12 +947,17 @@ async function guess_remove(root_uid, dir, known, target)
 
 async function photo_process_stages(group_uid, dir, name)
 {
-    const file = fs_path_join(dir, name);
     const tmp = fs_path_join(dir, tmp_file);
 
+    let file = fs_path_join(dir, name);
     let quad;
     let size;
     try {
+        if (converted_re.test(name)) {
+            const converted = fs_path_join(dir, converted_file);
+            await log_stage(group_uid, 'photo_convert', '', () => convert([`${file}[0]`, '-auto-orient', '-quality', '95', converted]));
+            file = converted;
+        }
         quad = await log_stage(group_uid, 'receipt_detect', '', () => find_quad(group_uid, file, fs_path_join(dir, mask_file)));
         size = await log_stage(group_uid, 'perspective_warp', '', () => warp(file, quad, tmp));
     }

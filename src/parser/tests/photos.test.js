@@ -8,19 +8,20 @@ const path = require('node:path');
 
 const {spawn, spawnSync} = require('node:child_process');
 
+const HEIC_FIXTURE = path.resolve(__dirname, '../fixtures/receipt-guest1.heic');
 const PARSER_ENTRY = path.resolve(__dirname, '../index.js');
 const TAX_SITE = 'https://sift-mev.sfs.md/receipt';
 // Of each photo: its name, its scale, the text of its QR or "-", its lines.
 const ONE_NAME_PHOTOS = [
     ['1-first-guest.jpg', 1, `${TAX_SITE}/GUEST1`, 'CAFE EXEMPLU SRL', 'table 4'],
     ['2-second-guest.jpg', 1, `${TAX_SITE}/GUEST2`, 'CAFE EXEMPLU SRL', 'table 4'],
-    ['3-first-guest-again.jpg', 1, `${TAX_SITE}/GUEST1`, 'CAFE EXEMPLU SRL', 'table 4'],
+    ['3-first-guest-again.heic', 1, `${TAX_SITE}/GUEST1`, 'CAFE EXEMPLU SRL', 'table 4'],
     ['4-first-guest-sharper.jpg', 1.2, '-', 'CAFE EXEMPLU SRL', 'TOTAL LEI 25.00', 'NUMERAR LEI 30.00', 'REST LEI 5.00', '21-12-2026 13:05'],
 ];
 const NO_RECEIPT_PHOTOS = [
     ['1-moved-away.jpg', 1, '-', 'CAFE EXEMPLU SRL'],
     ['2-shop-code.jpg', 1, 'https://shop.example/menu', 'follow us'],
-    ['3-bakery.jpg', 1, `${TAX_SITE}/BAKERY`, 'BRUTARIE'],
+    ['3-bakery.webp', 1, `${TAX_SITE}/BAKERY`, 'BRUTARIE'],
 ];
 const OCR_PHOTOS = [
     ['1-discount.jpg', 1, '-', 'MARKET EXEMPLU SRL', 'SUBTOTAL 100.00', 'REDUCERE -10.00', 'TOTAL LEI 90.00', 'NUMERAR LEI 90.00', 'REST LEI 0.00', '21-12-2026 13:05'],
@@ -219,8 +220,14 @@ function folder_fill(dir, photos)
     }
 }
 
+// Nothing here writes HEIC: the one such photo is a file made of the same
+// drawing (heif-enc -q 22).
 function photo_draw(file, scale, url, lines)
 {
+    if (file.endsWith('.heic')) {
+        fs.copyFileSync(HEIC_FIXTURE, file);
+        return;
+    }
     const args = [path.join(__dirname, 'receipt_photo.py'), file, String(scale), url, ...lines];
     const result = spawnSync('python3', args, {encoding: 'utf8'});
     assert.equal(result.status, 0, result.stderr);
