@@ -24,6 +24,7 @@
 import json
 from pathlib import Path
 import sys
+from urllib.parse import urlsplit
 
 # scales to feed zxing-cpp, relative to the source; a code missed at one
 # sampling grid is often clean at another
@@ -35,23 +36,34 @@ SCALES = (0.72, 1.0, 2.0)
 INKED = ((0.55, 2), (0.55, 3), (0.6, 2), (0.6, 3))
 
 
+# The fiscal QR is the one that opens the tax service's site, as index.js's
+# is_receipt_url() says; a shop's own code on the same paper is passed over.
+def is_receipt_url(text):
+    try:
+        url = urlsplit(text)
+        host = url.hostname or ''
+    except ValueError:
+        return False
+    return url.scheme in ('http', 'https') and (host == 'sfs.md' or host.endswith('.sfs.md'))
+
+
 def hit(url, tl, tr):
     return {'url': url,
             'tl': {'x': float(tl[0]), 'y': float(tl[1])},
             'tr': {'x': float(tr[0]), 'y': float(tr[1])}}
 
 
-def read_wechat(cv2, image):
+def read_wechat(cv2, image, accept=is_receipt_url):
     texts, corners = cv2.wechat_qrcode.WeChatQRCode().detectAndDecode(image)
     for text, quad in zip(texts, corners):
         # corners run top-left, top-right, bottom-right, bottom-left in the
         # code's own frame, so tl->tr carries the rotation index.js needs
-        if text.startswith('http'):
+        if accept(text):
             return hit(text, quad[0], quad[1])
     return None
 
 
-def read_zxing(cv2, zxingcpp, image):
+def read_zxing(cv2, zxingcpp, image, accept=is_receipt_url):
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     for scale in SCALES:
         scaled = gray if scale == 1.0 else cv2.resize(gray, None, fx=scale, fy=scale,
@@ -60,7 +72,7 @@ def read_zxing(cv2, zxingcpp, image):
             for code in zxingcpp.read_barcodes(scaled, formats=zxingcpp.BarcodeFormat.QRCode,
                                                try_rotate=True, try_downscale=True,
                                                binarizer=binarizer):
-                if code.text.startswith('http'):
+                if accept(code.text):
                     at = code.position
                     return hit(code.text,
                                (at.top_left.x / scale, at.top_left.y / scale),
@@ -99,8 +111,8 @@ def main():
         if image is None:
             raise RuntimeError('native QR self-test image is missing')
         expected = 'https://receipt-camera.invalid/check'
-        for label, read in [('WeChat', lambda: read_wechat(cv2, image)),
-                            ('zxing-cpp', lambda: read_zxing(cv2, zxingcpp, image))]:
+        for label, read in [('WeChat', lambda: read_wechat(cv2, image, expected.__eq__)),
+                            ('zxing-cpp', lambda: read_zxing(cv2, zxingcpp, image, expected.__eq__))]:
             result = read()
             if result is None or result['url'] != expected:
                 raise RuntimeError(label + ' failed the QR decode self-test')

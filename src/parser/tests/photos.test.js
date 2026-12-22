@@ -13,6 +13,7 @@ const TAX_SITE = 'https://sift-mev.sfs.md/receipt';
 // Of each photo: its name, its scale, the text of its QR or "-", its lines.
 const NO_RECEIPT_PHOTOS = [
     ['1-moved-away.jpg', 1, '-', 'CAFE EXEMPLU SRL'],
+    ['2-shop-code.jpg', 1, 'https://shop.example/menu', 'follow us'],
     ['3-bakery.jpg', 1, `${TAX_SITE}/BAKERY`, 'BRUTARIE'],
 ];
 
@@ -33,11 +34,14 @@ async function main()
     }
 }
 
-function no_receipt_check({output, records_by_name})
+function no_receipt_check({output, records_by_name, urls})
 {
     assert.match(output, /\[photo_stage_error\] error=".*1-moved-away\.jpg/);
     assert.match(output, /\[photo_end_error\] \S+ retry_in=60\.000s/);
+    assert.match(output, /\[photo_end_error\] \S+ status=failed reason="qr\/mev\/ocr all failed"/);
     assert.deepEqual(Object.keys(records_by_name), ['20261221_1410_brutarie_18'], output);
+    // The shop's address was not opened.
+    assert.deepEqual(urls, [`${TAX_SITE}/BAKERY`]);
 }
 
 async function folder_parse(dir, photos)

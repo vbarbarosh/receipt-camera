@@ -443,10 +443,22 @@ function quarter_turns_from_axis(tl, tr)
     return ((Math.round(angle/90) % 4) + 4) % 4;
 }
 
+// The fiscal QR opens the receipt on the tax service's site. Any other code
+// on the paper, a shop's page or a menu, is passed over and never opened: a
+// photo must not choose what this computer connects to.
+function is_receipt_url(text)
+{
+    if (!URL.canParse(text)) {
+        return false;
+    }
+    const {hostname, protocol} = new URL(text);
+    return ['http:', 'https:'].includes(protocol) && ((hostname === 'sfs.md') || hostname.endsWith('.sfs.md'));
+}
+
 function decode_qr_buffer(buf, w, h)
 {
     const code = jsQR(new Uint8ClampedArray(buf), w, h);
-    if ((code !== null) && code.data.startsWith('http')) {
+    if ((code !== null) && is_receipt_url(code.data)) {
         const {topLeftFinderPattern, topRightFinderPattern} = code.location;
         return {url: code.data, rot: quarter_turns_from_axis(topLeftFinderPattern, topRightFinderPattern)};
     }
@@ -461,7 +473,7 @@ function decode_qr_buffer(buf, w, h)
         try {
             const result = new zxing.QRCodeReader().decode(new zxing.BinaryBitmap(new Binarizer(source)), hints);
             const text = result.getText();
-            if (text.startsWith('http')) {
+            if (is_receipt_url(text)) {
                 // ZXing QR result points: [bottomLeft, topLeft, topRight, ...]
                 const points = result.getResultPoints();
                 const tl = {x: points[1].getX(), y: points[1].getY()};
@@ -483,6 +495,9 @@ async function decode_qr_wechat(src)
 {
     try {
         const hit = JSON.parse((await command_run('python3', [wechat_helper, src])).toString());
+        if (!is_receipt_url(hit.url)) {
+            return null;
+        }
         return {url: hit.url, rot: quarter_turns_from_axis(hit.tl, hit.tr)};
     }
     catch {
