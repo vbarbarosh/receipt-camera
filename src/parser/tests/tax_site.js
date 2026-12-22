@@ -5,6 +5,8 @@
 const fs = require('fs');
 
 const LINES_BY_URL = {
+    'https://sift-mev.sfs.md/receipt/GUEST1': ['CAFE EXEMPLU S.R.L.', '', 'mun. Chisinau', 'COD FISCAL: 100200300', ['TOTAL', '25.00'], ['DATA 21.12.2026', 'ORA 13:05:10']],
+    'https://sift-mev.sfs.md/receipt/GUEST2': ['CAFE EXEMPLU S.R.L.', '', 'mun. Chisinau', 'COD FISCAL: 100200300', ['TOTAL', '25.40'], ['DATA 21.12.2026', 'ORA 13:05:48']],
     'https://sift-mev.sfs.md/receipt/BAKERY': ['BRUTARIE S.R.L.', '', 'mun. Chisinau', 'COD FISCAL: 100200301', ['TOTAL', '18.00'], ['DATA 21.12.2026', 'ORA 14:10:00']],
 };
 

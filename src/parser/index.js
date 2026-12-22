@@ -43,7 +43,7 @@ const {execFile} = require('child_process');
 const user_agent = 'Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0';
 const state_file = '.receipts_state.json';
 const tmp_file = '.receipts_tmp.jpg';
-const output_re = /^\d{8}_\d{4}_[a-z0-9]+_\d+\.jpe?g$/;
+const output_re = /^\d{8}_\d{4}_[a-z0-9]+_\d+(_\d+)?\.jpe?g$/;
 const image_re = /\.(jpe?g|png)$/i;
 const poll_ms = 3000;
 const retry_cooldown_ms = 60000;
@@ -785,6 +785,32 @@ function target_base_from_facts(facts)
     return `${ymd}_${hm}_${merchant_slug_from_name(merchant)}_${Math.round(total)}`;
 }
 
+// The name for this receipt: its own, or the next number when a different
+// receipt has it, two of one shop in one minute with one total. Only two
+// links that differ tell two receipts apart for sure; a record without a link
+// counts as another photo of the same one.
+async function receipt_base_find(dir, base, qr_url)
+{
+    for (let counter = 1; ; ++counter) {
+        const out = (counter === 1) ? base : `${base}_${counter}`;
+        const known = await sidecar_read(dir, out);
+        if (!qr_url || (known === null) || !known.qr_url || (known.qr_url === qr_url)) {
+            return out;
+        }
+    }
+}
+
+async function sidecar_read(dir, base)
+{
+    try {
+        return await fs_read_json(fs_path_join(dir, `${base}.json`));
+    }
+    catch {
+        // missing or unreadable
+        return null;
+    }
+}
+
 // ---- per-file processing ----
 
 async function image_area_of(file)
@@ -900,12 +926,15 @@ async function photo_process_stages(group_uid, dir, name)
     const facts = receipt.mev || receipt.ocr;
     log(group_uid, 'receipt_facts', `source=${receipt.source} merchant=${format_log_value(facts.merchant)} date=${format_log_value(facts.date)} time=${format_log_value(facts.time)} total=${format_log_value(facts.total)}`);
 
-    const base = target_base_from_facts(facts);
-    if (base === null) {
+    const facts_base = target_base_from_facts(facts);
+    if (facts_base === null) {
         await fs_rmf(tmp);
         return {status: 'failed', reason: 'incomplete data'};
     }
 
+    const base = await receipt_base_find(dir, facts_base, receipt.qr_url);
+    const known = await sidecar_read(dir, base);
+    const old_source = (known === null) ? null : (known.source || 'mev');
     receipt.image = `${base}.jpg`;
     const jpg = fs_path_join(dir, `${base}.jpg`);
     const json_file = fs_path_join(dir, `${base}.json`);
@@ -915,13 +944,6 @@ async function photo_process_stages(group_uid, dir, name)
         if (new_area <= old_area) {
             await fs_rmf(tmp);
             log(group_uid, 'photo_duplicate_kept', `target=${format_log_value(`${base}.jpg`)} old_area=${old_area} new_area=${new_area}`);
-            let old_source = null;
-            try {
-                old_source = (await fs_read_json(json_file)).source || 'mev';
-            }
-            catch {
-                // missing or unreadable sidecar
-            }
             if ((old_source === null) || ((old_source === 'ocr') && (receipt.source === 'mev'))) {
                 await fs_write_json(json_file, receipt);
                 log(group_uid, 'sidecar_written', `target=${format_log_value(`${base}.json`)} was=${(old_source === null) ? 'missing' : 'ocr'}`);
@@ -932,7 +954,10 @@ async function photo_process_stages(group_uid, dir, name)
     }
 
     await fs_rename(tmp, jpg);
-    await fs_write_json(json_file, receipt);
+    // A sharper photo read by OCR gives a better picture, not a better record.
+    if ((old_source !== 'mev') || (receipt.source === 'mev')) {
+        await fs_write_json(json_file, receipt);
+    }
     return {status: 'done', target: `${base}.jpg`, area: new_area};
 }
 

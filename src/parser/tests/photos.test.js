@@ -1,5 +1,5 @@
 // Parses folders of made-up receipts side by side, one photo for each way a
-// photo once stopped the ones after it.
+// photo once stopped the ones after it or a record came out wrong.
 const assert = require('node:assert/strict');
 const cli = require('@vbarbarosh/node-helpers/src/cli');
 const fs = require('node:fs');
@@ -11,6 +11,12 @@ const {spawn, spawnSync} = require('node:child_process');
 const PARSER_ENTRY = path.resolve(__dirname, '../index.js');
 const TAX_SITE = 'https://sift-mev.sfs.md/receipt';
 // Of each photo: its name, its scale, the text of its QR or "-", its lines.
+const ONE_NAME_PHOTOS = [
+    ['1-first-guest.jpg', 1, `${TAX_SITE}/GUEST1`, 'CAFE EXEMPLU SRL', 'table 4'],
+    ['2-second-guest.jpg', 1, `${TAX_SITE}/GUEST2`, 'CAFE EXEMPLU SRL', 'table 4'],
+    ['3-first-guest-again.jpg', 1, `${TAX_SITE}/GUEST1`, 'CAFE EXEMPLU SRL', 'table 4'],
+    ['4-first-guest-sharper.jpg', 1.2, '-', 'CAFE EXEMPLU SRL', 'TOTAL LEI 25.00', 'NUMERAR LEI 30.00', 'REST LEI 5.00', '21-12-2026 13:05'],
+];
 const NO_RECEIPT_PHOTOS = [
     ['1-moved-away.jpg', 1, '-', 'CAFE EXEMPLU SRL'],
     ['2-shop-code.jpg', 1, 'https://shop.example/menu', 'follow us'],
@@ -30,19 +36,38 @@ async function main()
 {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'receipt-photos-test-'));
     try {
-        const [no_receipt, silent, waiting] = await Promise.all([
+        const [one_name, no_receipt, silent, waiting] = await Promise.all([
+            folder_parse(path.join(root, 'one-name'), ONE_NAME_PHOTOS),
             folder_parse(path.join(root, 'no-receipt'), NO_RECEIPT_PHOTOS),
             folder_parse(path.join(root, 'silent'), SILENT_PHOTOS),
             folder_watch(path.join(root, 'waiting'), WAITING_PHOTOS, /retry_in=240/),
         ]);
+        one_name_check(one_name);
         no_receipt_check(no_receipt);
         silent_check(silent);
         waiting_check(waiting);
-        console.log('Passed: no photo stopped another');
+        console.log('Passed: every record right, and no photo stopped another');
     }
     finally {
         fs.rmSync(root, {recursive: true, force: true});
     }
+}
+
+// Two guests of one cafe pay the same in one minute, and the first one's
+// receipt is photographed three times.
+function one_name_check({output, records_by_name, urls})
+{
+    assert.deepEqual(Object.keys(records_by_name), ['20261221_1305_cafe_25', '20261221_1305_cafe_25_2'], output);
+    const first = records_by_name['20261221_1305_cafe_25'];
+    const second = records_by_name['20261221_1305_cafe_25_2'];
+    assert.equal(first.qr_url, `${TAX_SITE}/GUEST1`);
+    assert.equal(second.qr_url, `${TAX_SITE}/GUEST2`);
+    assert.equal(second.mev.total, 25.4);
+    assert.equal(second.image, '20261221_1305_cafe_25_2.jpg');
+    // The last photo was read by OCR: a better picture, the record stays.
+    assert.match(output, /\[photo_duplicate_replaced\] target=20261221_1305_cafe_25\.jpg/);
+    assert.equal(first.source, 'mev');
+    assert.deepEqual(urls, [`${TAX_SITE}/GUEST1`, `${TAX_SITE}/GUEST2`, `${TAX_SITE}/GUEST1`]);
 }
 
 function no_receipt_check({output, records_by_name, urls})
