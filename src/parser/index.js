@@ -106,7 +106,7 @@ async function main()
 
     const ocr_engine = has_tesseract ? 'tesseract' : 'tesseract.js';
     log(root_uid, 'parser_start', `dir=${format_log_value(dir)} watch=${watch} detector=rembg model=${rembg_model()} ocr=${ocr_engine} qr=wechat,jsqr,zxing`);
-    const state = await load_state(dir);
+    const state = await load_state(root_uid, dir);
     const settling = new Map();
 
     // Inventory: report every image's status, queue the unprocessed ones.
@@ -938,19 +938,36 @@ async function photo_process_stages(group_uid, dir, name)
 
 // ---- directory scanning / watching ----
 
-async function load_state(dir)
+async function load_state(root_uid, dir)
 {
-    try {
-        return await fs_read_json(fs_path_join(dir, state_file));
+    const file = fs_path_join(dir, state_file);
+    if (!(await fs_exists(file))) {
+        return {};
     }
-    catch {
+    try {
+        return await fs_read_json(file);
+    }
+    catch (error) {
+        // Every photo is parsed again.
+        log(root_uid, 'state_unreadable', `error=${format_log_value(error.message)}`);
         return {};
     }
 }
 
-async function save_state(dir, state)
+// Written beside the old one and renamed over it, so that a stop in the
+// middle leaves the old one whole.
+async function save_state(root_uid, dir, state)
 {
-    await fs_write_json(fs_path_join(dir, state_file), state);
+    const file = fs_path_join(dir, state_file);
+    try {
+        await fs_write_json(`${file}.tmp`, state);
+        await fs_rename(`${file}.tmp`, file);
+    }
+    catch (error) {
+        // A full disk, say. The state is still in memory and is written again
+        // after the next photo.
+        log(root_uid, 'state_write_error', `error=${format_log_value(error.message)}`);
+    }
 }
 
 async function list_candidates(dir)
@@ -1006,7 +1023,7 @@ async function scan(root_uid, dir, state, settling)
         const result = await photo_process(root_uid, dir, cand);
         if (result !== null) {
             state[cand.name] = {size: cand.size, mtime: cand.mtime, ...result};
-            await save_state(dir, state);
+            await save_state(root_uid, dir, state);
         }
         processed++;
     }

@@ -47,6 +47,8 @@ async function main()
 
 function no_receipt_check({output, records_by_name, urls})
 {
+    // The state file of every folder was cut off by a stop.
+    assert.match(output, /\[state_unreadable\] /);
     assert.match(output, /\[photo_stage_error\] error=".*1-moved-away\.jpg/);
     assert.match(output, /\[photo_end_error\] \S+ retry_in=60\.000s/);
     assert.match(output, /\[photo_end_error\] \S+ status=failed reason="qr\/mev\/ocr all failed"/);
@@ -105,6 +107,7 @@ function folder_watch(dir, photos, expected)
 function folder_fill(dir, photos)
 {
     fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, '.receipts_state.json'), '{"cut off": {"si');
     for (const [name, scale, url, ...lines] of photos) {
         photo_draw(path.join(dir, name), scale, url, lines);
     }
