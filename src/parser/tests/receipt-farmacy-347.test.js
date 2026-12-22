@@ -8,20 +8,20 @@ const path = require('node:path');
 
 const {spawn} = require('node:child_process');
 
-const repo = path.resolve(__dirname, '../../..');
-const parser_entry = path.join(repo, 'src/parser/index.js');
-const fixture = path.join(repo, 'src/parser/fixtures/receipt-farmacy-347.jpg');
-const expected = 'https://sift-mev.sfs.md/receipt/6BCD96E1530A1AA29442CE702B9B89E2';
+const REPO = path.resolve(__dirname, '../../..');
+const PARSER_ENTRY = path.join(REPO, 'src/parser/index.js');
+const FIXTURE = path.join(REPO, 'src/parser/fixtures/receipt-farmacy-347.jpg');
+const EXPECTED_URL = 'https://sift-mev.sfs.md/receipt/6BCD96E1530A1AA29442CE702B9B89E2';
 
 cli(main);
 
 async function main()
 {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'receipt-qr-test-'));
-    fs.copyFileSync(fixture, path.join(root, 'receipt.jpg'));
+    fs.copyFileSync(FIXTURE, path.join(root, 'receipt.jpg'));
     try {
         const {url, reason} = await parser_watch(root);
-        assert.equal(url, expected, reason);
+        assert.equal(url, EXPECTED_URL, reason);
         console.log(`Passed: QR → ${url}`);
     }
     finally {
@@ -34,12 +34,13 @@ async function main()
 function parser_watch(root)
 {
     return new Promise(function (resolve) {
-        const child = spawn(process.execPath, [parser_entry, root], {cwd: root, stdio: ['ignore', 'pipe', 'pipe']});
         let output = '';
         let url = null;
         let reason = 'parser exited';
-        const timer = setTimeout(() => stop(null, 'timed out'), 900000);
-        function stop(found, why) {
+
+        const child = spawn(process.execPath, [PARSER_ENTRY, root], {cwd: root, stdio: ['ignore', 'pipe', 'pipe']});
+        const timer = setTimeout(() => parser_stop(null, 'timed out'), 900000);
+        function parser_stop(found, why) {
             url = found;
             reason = why;
             child.kill();
@@ -49,10 +50,10 @@ function parser_watch(root)
             output += data;
             const m = output.match(/\[qr_decoded\] url=(\S+)/);
             if (m !== null) {
-                stop(m[1], 'decoded');
+                parser_stop(m[1], 'decoded');
             }
             else if (output.includes('[ocr_begin]')) {
-                stop(null, 'QR undecodable');
+                parser_stop(null, 'QR undecodable');
             }
         });
         child.stderr.on('data', v => process.stderr.write(v));

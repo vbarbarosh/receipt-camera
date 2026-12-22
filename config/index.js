@@ -1,6 +1,4 @@
 // The one place that reads the environment.
-module.exports = make_config(process.env);
-
 function make_config(env)
 {
     return {
@@ -8,3 +6,5 @@ function make_config(env)
         rembg_model: env.REMBG_MODEL || 'u2net',
     };
 }
+
+module.exports = make_config(process.env);

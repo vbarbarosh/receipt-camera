@@ -69,11 +69,11 @@ async function main()
 
 // Two guests of one cafe pay the same in one minute, and the first one's
 // receipt is photographed three times.
-function one_name_check({output, records_by_name, urls})
+function one_name_check({output, record_by_name, urls})
 {
-    assert.deepEqual(Object.keys(records_by_name), ['20261221_1305_cafe_25', '20261221_1305_cafe_25_2'], output);
-    const first = records_by_name['20261221_1305_cafe_25'];
-    const second = records_by_name['20261221_1305_cafe_25_2'];
+    assert.deepEqual(Object.keys(record_by_name), ['20261221_1305_cafe_25', '20261221_1305_cafe_25_2'], output);
+    const first = record_by_name['20261221_1305_cafe_25'];
+    const second = record_by_name['20261221_1305_cafe_25_2'];
     assert.equal(first.qr_url, `${TAX_SITE}/GUEST1`);
     assert.equal(second.qr_url, `${TAX_SITE}/GUEST2`);
     assert.equal(second.mev.total, 25.4);
@@ -84,7 +84,7 @@ function one_name_check({output, records_by_name, urls})
     assert.deepEqual(urls, [`${TAX_SITE}/GUEST1`, `${TAX_SITE}/GUEST2`, `${TAX_SITE}/GUEST1`]);
 }
 
-function no_receipt_check({output, records_by_name, urls})
+function no_receipt_check({output, record_by_name, urls})
 {
     // The state file of every folder was cut off by a stop.
     assert.match(output, /\[state_unreadable\] /);
@@ -95,26 +95,26 @@ function no_receipt_check({output, records_by_name, urls})
     const seconds = output.match(/\[qr_decode_end_ok\] ([0-9.]+)s\n\S+\[ocr_begin\]/)[1];
     assert.ok(Number(seconds) < 6, `the QR was looked for ${seconds}s`);
     assert.doesNotMatch(output, /\[qr_seen_unread\]/);
-    assert.deepEqual(Object.keys(records_by_name), ['20261221_1410_brutarie_18'], output);
+    assert.deepEqual(Object.keys(record_by_name), ['20261221_1410_brutarie_18'], output);
     // The shop's address was not opened.
     assert.deepEqual(urls, [`${TAX_SITE}/BAKERY`]);
 }
 
-function ocr_check({output, records_by_name})
+function ocr_check({output, record_by_name})
 {
-    assert.deepEqual(Object.keys(records_by_name), ['20261221_1305_kiosk_45', '20261221_1305_market_90'], output);
-    assert.equal(records_by_name['20261221_1305_market_90'].ocr.total_confirmed, true);
+    assert.deepEqual(Object.keys(record_by_name), ['20261221_1305_kiosk_45', '20261221_1305_market_90'], output);
+    assert.equal(record_by_name['20261221_1305_market_90'].ocr.total_confirmed, true);
 }
 
 // While the tax site was down OCR made a record, with the link it had not
 // followed; once the site answered, its facts took the guess's place.
-function guessed_check({guess, output, records_by_name})
+function guessed_check({guess, output, record_by_name})
 {
-    assert.deepEqual(Object.keys(guess.records_by_name), ['20261221_1305_kiosk_45'], guess.output);
-    assert.equal(guess.records_by_name['20261221_1305_kiosk_45'].source, 'ocr');
-    assert.equal(guess.records_by_name['20261221_1305_kiosk_45'].qr_url, `${TAX_SITE}/KIOSK`);
-    assert.deepEqual(Object.keys(records_by_name), ['20261221_1305_chiosc_45'], output);
-    assert.equal(records_by_name['20261221_1305_chiosc_45'].mev.total, 45.2);
+    assert.deepEqual(Object.keys(guess.record_by_name), ['20261221_1305_kiosk_45'], guess.output);
+    assert.equal(guess.record_by_name['20261221_1305_kiosk_45'].source, 'ocr');
+    assert.equal(guess.record_by_name['20261221_1305_kiosk_45'].qr_url, `${TAX_SITE}/KIOSK`);
+    assert.deepEqual(Object.keys(record_by_name), ['20261221_1305_chiosc_45'], output);
+    assert.equal(record_by_name['20261221_1305_chiosc_45'].mev.total, 45.2);
     assert.match(output, /\[guess_replaced\] was=20261221_1305_kiosk_45\.jpg target=20261221_1305_chiosc_45\.jpg/);
 }
 
@@ -148,15 +148,15 @@ function waiting_check({output, state})
 async function folder_parse(dir, photos)
 {
     folder_fill(dir, photos);
-    return folder_result(dir);
+    return folder_parse_filled(dir);
 }
 
 // Once with the tax site out of order, and again with it back.
 async function folder_parse_twice(dir, photos)
 {
     folder_fill(dir, photos);
-    const guess = await folder_result(dir, {TAX_SITE_DOWN: '1'});
-    return {guess, ...await folder_result(dir)};
+    const guess = await folder_parse_filled(dir, {TAX_SITE_DOWN: '1'});
+    return {guess, ...await folder_parse_filled(dir)};
 }
 
 // A photo parsed long ago, of which the site said eight days ago that it has no
@@ -170,25 +170,25 @@ async function folder_ask_twice(dir)
     const {size, mtimeMs} = fs.statSync(path.join(dir, name));
     const known = {size, mtime: mtimeMs, status: 'waiting', qr_url: `${TAX_SITE}/UNKNOWN`, no_receipt_since: Date.now() - 8*24*60*60*1000};
     fs.writeFileSync(path.join(dir, '.receipts_state.json'), JSON.stringify({[name]: known}));
-    await folder_result(dir, {TAX_SITE_DOWN: '1'});
+    await folder_parse_filled(dir, {TAX_SITE_DOWN: '1'});
     const outage = state_read(dir)[name];
-    await folder_result(dir);
+    await folder_parse_filled(dir);
     return {outage, last: state_read(dir)[name]};
 }
 
-async function folder_result(dir, env = {})
+async function folder_parse_filled(dir, env = {})
 {
     const tax_site_log = `${dir}.tax-site.log`;
     fs.writeFileSync(tax_site_log, '');
     const {code, output} = await parser_run(dir, {...env, TAX_SITE_LOG: tax_site_log});
     assert.equal(code, 0, output);
-    const records_by_name = {};
+    const record_by_name = {};
     for (const name of fs.readdirSync(dir).sort()) {
         if (name.endsWith('.json') && !name.startsWith('.')) {
-            records_by_name[path.basename(name, '.json')] = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
+            record_by_name[path.basename(name, '.json')] = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
         }
     }
-    return {output, records_by_name, urls: fs.readFileSync(tax_site_log, 'utf8').trim().split('\n')};
+    return {output, record_by_name, urls: fs.readFileSync(tax_site_log, 'utf8').trim().split('\n')};
 }
 
 // Watched as the service does it, by a fast clock, until the line expected.
@@ -196,9 +196,10 @@ function folder_watch(dir, photos, expected)
 {
     folder_fill(dir, photos);
     return new Promise(function (resolve) {
+        let output = '';
+
         const args = ['--require', path.join(__dirname, 'tax_site.js'), '--require', path.join(__dirname, 'fast_clock.js'), PARSER_ENTRY, dir, '--watch'];
         const child = spawn(process.execPath, args, {env: {...process.env, TAX_SITE_LOG: `${dir}.tax-site.log`}});
-        let output = '';
         child.stdout.on('data', function (data) {
             output += data;
             if (expected.test(output)) {
@@ -242,13 +243,14 @@ function photo_draw(file, scale, url, lines)
 function parser_run(dir, env)
 {
     return new Promise(function (resolve) {
+        let output = '';
+
         const args = ['--require', path.join(__dirname, 'tax_site.js'), PARSER_ENTRY, dir];
         const child = spawn(process.execPath, args, {env: {...process.env, ...env}});
         const moving_file = path.join(dir, '1-moved-away.jpg');
-        let output = '';
         child.stdout.on('data', output_append);
         child.stderr.on('data', output_append);
-        child.on('close', code => resolve({code, output}));
+        child.on('close', v => resolve({code: v, output}));
         function output_append(data) {
             process.stdout.write(data);
             output += data;

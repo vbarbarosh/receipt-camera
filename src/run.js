@@ -19,18 +19,18 @@ cli(main);
 function main()
 {
     group_uid = log_group_spawn();
-    process.on('SIGINT', () => stop(0));
-    process.on('SIGTERM', () => stop(0));
-    const parser = start('parser/index.js', ['--watch']);
+    process.on('SIGINT', () => children_stop(0));
+    process.on('SIGTERM', () => children_stop(0));
+    const parser = child_start('parser/index.js', ['--watch']);
     parser.on('message', function (message) {
         if (!stopping && !server_started && message && (message.type === 'parser-ready')) {
             server_started = true;
-            start('http/index.js');
+            child_start('http/index.js');
         }
     });
 }
 
-function stop(code)
+function children_stop(code)
 {
     if (stopping) {
         return;
@@ -43,32 +43,32 @@ function stop(code)
     if (children.size === 0) {
         process.exit(exit_code);
     }
-    setTimeout(kill_children, 3000).unref();
+    setTimeout(children_kill, 3000).unref();
 }
 
-function kill_children()
+function children_kill()
 {
     for (const child of children) {
         child.kill('SIGKILL');
     }
 }
 
-function start(file, args = [])
+function child_start(file, args = [])
 {
-    const child = fork(fs_path_join(__dirname, file), args, {stdio: ['inherit', 'inherit', 'inherit', 'ipc']});
-    children.add(child);
-    child.on('error', function (error) {
+    const out = fork(fs_path_join(__dirname, file), args, {stdio: ['inherit', 'inherit', 'inherit', 'ipc']});
+    children.add(out);
+    out.on('error', function (error) {
         log(group_uid, 'child_error', `file=${file} error=${format_log_value(error.message)}`);
-        stop(1);
+        children_stop(1);
     });
-    child.on('exit', function (code, signal) {
-        children.delete(child);
+    out.on('exit', function (code, signal) {
+        children.delete(out);
         if (!stopping) {
-            stop(((code === 0) && !signal) ? 0 : 1);
+            children_stop(((code === 0) && !signal) ? 0 : 1);
         }
         if (children.size === 0) {
             process.exit(exit_code);
         }
     });
-    return child;
+    return out;
 }

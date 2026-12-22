@@ -33,7 +33,7 @@ function make_outbox({store, send, on_change})
         is_sending = true;
         clearTimeout(timer);
         try {
-            while (await send_first()) {
+            while (await photo_send_first()) {
                 failed_count = 0;
             }
         }
@@ -43,38 +43,38 @@ function make_outbox({store, send, on_change})
     }
 
     // False when there is nothing to send, or no answer.
-    async function send_first() {
+    async function photo_send_first() {
         const photo = await store.first();
         if (photo === null) {
             return false;
         }
-        await tell({state: 'sending'});
+        await emit_change({state: 'sending'});
 
         let answer = null;
         try {
             answer = await send(photo.blob);
         }
         catch (error) {
-            return send_failed(photo, error);
+            return photo_send_recover(photo, error);
         }
         await store.remove(photo.id);
-        await tell({state: 'saved', answer});
+        await emit_change({state: 'saved', answer});
         return true;
     }
 
-    async function send_failed(photo, error) {
+    async function photo_send_recover(photo, error) {
         if (error.is_refusal) {
             await store.refuse(photo.id, error.message);
-            await tell({state: 'refused', message: error.message});
+            await emit_change({state: 'refused', message: error.message});
             return true;
         }
         timer = setTimeout(resume, PAUSES_MS[Math.min(failed_count, PAUSES_MS.length - 1)]);
         failed_count += 1;
-        await tell({state: 'waiting', message: error.message});
+        await emit_change({state: 'waiting', message: error.message});
         return false;
     }
 
-    async function tell(change) {
+    async function emit_change(change) {
         on_change({...change, waiting: await store.count(), in_memory: await store.memory_count()});
     }
 }

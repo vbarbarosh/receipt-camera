@@ -122,15 +122,27 @@ function store_make()
 
     const photos = [];
     return {
-        add: async blob => photos.push({id: next_id++, blob, refused: null}),
-        remove: async id => photos.splice(photos.findIndex(v => v.id === id), 1),
+        add: async function (blob) {
+            photos.push({id: next_id++, blob, refused: null});
+        },
+        remove: async function (id) {
+            photos.splice(photos.findIndex(v => v.id === id), 1);
+        },
         refuse: async function (id, message) {
             photos.find(v => v.id === id).refused = message;
         },
-        first: async () => photos.find(v => v.refused === null) ?? null,
-        count: async () => photos.filter(v => v.refused === null).length,
-        memory_count: async () => 0,
-        blobs: () => photos.map(v => v.blob),
+        first: async function () {
+            return photos.find(v => v.refused === null) ?? null;
+        },
+        count: async function () {
+            return photos.filter(v => v.refused === null).length;
+        },
+        memory_count: async function () {
+            return 0;
+        },
+        blobs: function () {
+            return photos.map(v => v.blob);
+        },
     };
 }
 
@@ -138,17 +150,28 @@ function store_make()
 // succeeds, and then its transaction is broken off.
 function full_database_open()
 {
-    const request = {result: {transaction: full_transaction_make}};
-    setImmediate(() => request.onsuccess());
-    return request;
+    const out = {result: {transaction: full_transaction_make}};
+    setImmediate(() => out.onsuccess());
+    return out;
 }
 
 function full_transaction_make(name, mode)
 {
-    const photos = {add: () => ({result: 1}), getAll: () => ({result: []})};
-    const out = {error: new Error('QuotaExceededError'), objectStore: () => photos};
+    const out = {error: new Error('QuotaExceededError'), objectStore: full_object_store_make};
     setImmediate(() => (mode === 'readwrite') ? out.onabort() : out.oncomplete());
     return out;
+}
+
+function full_object_store_make()
+{
+    return {
+        add: function () {
+            return {result: 1};
+        },
+        getAll: function () {
+            return {result: []};
+        },
+    };
 }
 
 async function pause_pass(ms)

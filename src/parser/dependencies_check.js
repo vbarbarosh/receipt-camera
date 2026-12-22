@@ -57,8 +57,8 @@ async function rembg_check(group_uid)
     try {
         // Exercise the actual CLI/backend/model, not merely command presence.
         const pixels = Buffer.alloc(32*64*3);
-        for (let y = 8; y < 56; y++) {
-            for (let x = 8; x < 24; x++) {
+        for (let y = 8; y < 56; ++y) {
+            for (let x = 8; x < 24; ++x) {
                 pixels.fill(255, (y*32 + x)*3, (y*32 + x + 1)*3);
             }
         }

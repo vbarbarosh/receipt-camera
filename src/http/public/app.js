@@ -2,6 +2,13 @@ import make_outbox from './make_outbox.js';
 import make_photo_store from './make_photo_store.js';
 import version from './version.js';
 
+let audio_context = null;
+let is_waiting = false;
+let photo_store = null;
+let saved_count = 0;
+let shutter_buffer = null;
+let toast_timer = null;
+
 const SEND_TIMEOUT_MS = 60000;
 
 const apk_link = document.getElementById('apk_link');
@@ -14,13 +21,6 @@ const status = document.getElementById('status');
 const take = document.getElementById('take');
 const theme_toggle = document.getElementById('theme_toggle');
 const toast = document.getElementById('toast');
-
-let audio_context = null;
-let is_waiting = false;
-let photo_store = null;
-let saved_count = 0;
-let shutter_buffer = null;
-let toast_timer = null;
 
 const refused_item_by_id = new Map();
 
@@ -39,7 +39,7 @@ function main()
             localStorage.setItem('theme', next_theme);
         }
         catch {
-            report('theme-save-failed', next_theme);
+            event_report('theme-save-failed', next_theme);
         }
     });
 
@@ -62,7 +62,7 @@ function main()
     file_input.addEventListener('change', async function () {
         const files = [...file_input.files];
         file_input.value = '';
-        reopen_camera();
+        camera_reopen();
         const outbox = await outbox_opening;
         await outbox.add(files);
     });
@@ -72,8 +72,8 @@ function main()
         take.focus();
     });
 
-    report('page-loaded', navigator.userAgent);
-    load_shutter_sound();
+    event_report('page-loaded', navigator.userAgent);
+    shutter_sound_load();
     refresh_apk_link();
 }
 
@@ -82,27 +82,30 @@ function camera_open()
     file_input.click();
 }
 
-// the link to the app, shown only where the laptop has one to give
-async function refresh_apk_link()
+// relaunching the camera needs transient user activation; when Chrome denies it,
+// the tap-anywhere overlay keeps the loop at one unaimed tap per receipt
+function camera_reopen()
 {
     try {
-        const res = await fetch('apk-version.txt');
-        apk_link.hidden = !(Number(await res.text()) > 0);
+        file_input.showPicker();
     }
-    catch (error) {
-        report('no-apk-version', error.message);
+    catch {
+        event_report('auto-reopen-blocked', 'showing tap-anywhere overlay');
+        next.hidden = false;
+        next_tap.focus();
     }
 }
 
 // diagnostics: every event lands in the server console on the laptop
 
-function report(event, detail)
+function event_report(name, detail)
 {
-    fetch('client-log', {
-        body: JSON.stringify({version, event, detail}),
+    const sending = fetch('client-log', {
+        body: JSON.stringify({version, event: name, detail}),
         headers: {'content-type': 'application/json'},
         method: 'POST',
-    }).catch(ignore);
+    });
+    sending.catch(ignore);
 }
 
 function ignore()
@@ -111,28 +114,28 @@ function ignore()
 
 // save confirmation sound: the stock Android shutter click (AOSP camera_click.ogg)
 
-async function load_shutter_sound()
+async function shutter_sound_load()
 {
     try {
-        const res = await fetch('shutter.ogg');
-        const encoded = await res.arrayBuffer();
+        const response = await fetch('shutter.ogg');
+        const encoded = await response.arrayBuffer();
         if (audio_context === null) {
             audio_context = new AudioContext();
         }
         shutter_buffer = await audio_context.decodeAudioData(encoded);
     }
     catch {
-        report('shutter-sound-failed', 'using synthesized click');
+        event_report('shutter-sound-failed', 'using synthesized click');
     }
 }
 
-function play_click(at, frequency)
+function shutter_click_play(at, frequency)
 {
     const start = audio_context.currentTime + at;
     const length = Math.round(audio_context.sampleRate*0.045);
     const buffer = audio_context.createBuffer(1, length, audio_context.sampleRate);
     const samples = buffer.getChannelData(0);
-    for (let i = 0; i < length; i++) {
+    for (let i = 0; i < length; ++i) {
         samples[i] = (Math.random()*2 - 1)*(1 - i/length);
     }
 
@@ -150,7 +153,7 @@ function play_click(at, frequency)
     source.start(start);
 }
 
-function play_shutter()
+function shutter_sound_play()
 {
     if (audio_context === null) {
         audio_context = new AudioContext();
@@ -159,8 +162,8 @@ function play_shutter()
         audio_context.resume();
     }
     if (shutter_buffer === null) {
-        play_click(0, 2200);
-        play_click(0.07, 1100);
+        shutter_click_play(0, 2200);
+        shutter_click_play(0.07, 1100);
         return;
     }
     const source = audio_context.createBufferSource();
@@ -176,7 +179,7 @@ function play_shutter()
 async function outbox_open()
 {
     photo_store = await make_photo_store();
-    const out = make_outbox({store: photo_store, send: photo_upload, on_change: refresh_outbox});
+    const out = make_outbox({store: photo_store, send: photo_upload, on_change: outbox_change_show});
     window.addEventListener('online', out.resume);
     document.addEventListener('visibilitychange', function () {
         if (!document.hidden) {
@@ -196,35 +199,35 @@ async function photo_upload(blob)
         method: 'POST',
         signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
-    const answer = await response.json();
-    if (answer.saved === undefined) {
+    const out = await response.json();
+    if (out.saved === undefined) {
         // Only the laptop's own no is a refusal: some other machine may answer on its address.
-        const error = new Error(answer.message);
-        error.is_refusal = (response.status >= 400) && (response.status < 500) && (answer.request_uid !== undefined);
+        const error = new Error(out.message);
+        error.is_refusal = (response.status >= 400) && (response.status < 500) && (out.request_uid !== undefined);
         throw error;
     }
-    return answer;
+    return out;
 }
 
-function refresh_outbox({state, waiting, in_memory, answer, message})
+function outbox_change_show({state, waiting, in_memory, answer, message})
 {
     if (state === 'saved') {
         saved_count += 1;
-        play_shutter();
-        vibrate(40);
-        show_toast(`saved ${answer.saved} · ${answer.kb} kB`);
+        shutter_sound_play();
+        phone_vibrate(40);
+        toast_show(`saved ${answer.saved} · ${answer.kb} kB`);
     }
     if (state === 'refused') {
-        report('upload-refused', message);
-        show_toast(`the laptop refused a photo: ${message}`);
+        event_report('upload-refused', message);
+        toast_show(`the laptop refused a photo: ${message}`);
         refresh_refused();
     }
     if ((state === 'waiting') && !is_waiting) {
-        report('upload-waiting', message);
-        vibrate([80, 60, 80]);
+        event_report('upload-waiting', message);
+        phone_vibrate([80, 60, 80]);
     }
     if (state !== 'sending') {
-        is_waiting = (state === 'waiting');
+        is_waiting = state === 'waiting';
     }
 
     const words = [];
@@ -270,6 +273,18 @@ async function refresh_refused()
     }
 }
 
+// the link to the app, shown only where the laptop has one to give
+async function refresh_apk_link()
+{
+    try {
+        const response = await fetch('apk-version.txt');
+        apk_link.hidden = !(Number(await response.text()) > 0);
+    }
+    catch (error) {
+        event_report('no-apk-version', error.message);
+    }
+}
+
 function refused_item_make(photo)
 {
     const link = document.createElement('a');
@@ -285,32 +300,18 @@ function refused_item_make(photo)
     return out;
 }
 
-function vibrate(pattern)
+function phone_vibrate(pattern)
 {
     if (navigator.vibrate) {
         navigator.vibrate(pattern);
     }
 }
 
-function show_toast(message)
+function toast_show(message)
 {
     toast.textContent = message;
     toast.hidden = false;
     toast.classList.add('on');
     clearTimeout(toast_timer);
     toast_timer = setTimeout(() => toast.classList.remove('on'), 1800);
-}
-
-// relaunching the camera needs transient user activation; when Chrome denies it,
-// the tap-anywhere overlay keeps the loop at one unaimed tap per receipt
-function reopen_camera()
-{
-    try {
-        file_input.showPicker();
-    }
-    catch {
-        report('auto-reopen-blocked', 'showing tap-anywhere overlay');
-        next.hidden = false;
-        next_tap.focus();
-    }
 }

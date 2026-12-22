@@ -14,8 +14,13 @@ const LINES_BY_URL = {
 
 const signal_timeout = AbortSignal.timeout;
 
-AbortSignal.timeout = () => signal_timeout.call(AbortSignal, 50);
+AbortSignal.timeout = tax_site_timeout;
 globalThis.fetch = tax_site_fetch;
+
+function tax_site_timeout()
+{
+    return signal_timeout.call(AbortSignal, 50);
+}
 
 async function tax_site_fetch(url, options)
 {

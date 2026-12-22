@@ -9,14 +9,14 @@ const fs_read_utf8 = require('@vbarbarosh/node-helpers/src/fs_read_utf8');
 const os = require('node:os');
 const page_version_read = require('../page_version_read');
 
-const public_dir = fs_path_join(__dirname, '../public');
+const PUBLIC_DIR = fs_path_join(__dirname, '../public');
 
 cli(main);
 
 async function main()
 {
-    const html = await fs_read_utf8(fs_path_join(public_dir, 'index.html'));
-    const css = await fs_read_utf8(fs_path_join(public_dir, 'style.css'));
+    const html = await fs_read_utf8(fs_path_join(PUBLIC_DIR, 'index.html'));
+    const css = await fs_read_utf8(fs_path_join(PUBLIC_DIR, 'style.css'));
     keyboard_check(html);
     contrast_check(css);
     spoken_check(html);
@@ -52,14 +52,14 @@ async function icons_check(html)
 {
     const linked = [...html.matchAll(/<link rel="(?:apple-touch-)?icon" href="([^"]+)"/g)].map(v => v[1]);
     assert.deepEqual(linked, ['favicon.ico', 'icon.svg', 'apple-touch-icon.png']);
-    const {icons} = await fs_read_json(fs_path_join(public_dir, 'manifest.webmanifest'));
+    const {icons} = await fs_read_json(fs_path_join(PUBLIC_DIR, 'manifest.webmanifest'));
     const sizes_by_name = {'apple-touch-icon.png': '180x180'};
     for (const icon of icons.filter(v => v.type === 'image/png')) {
         sizes_by_name[icon.src] = icon.sizes;
     }
     for (const [name, sizes] of Object.entries(sizes_by_name)) {
         // A PNG has its width and height at these two places.
-        const png = await fs_read_buffer(fs_path_join(public_dir, name));
+        const png = await fs_read_buffer(fs_path_join(PUBLIC_DIR, name));
         assert.equal(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`, sizes, name);
     }
 }
@@ -90,32 +90,32 @@ function file_write(dir, name, changed_at)
 // White on the button's blue, in both themes: 4.5 to 1 or more (WCAG 1.4.3).
 function contrast_check(css)
 {
-    const light = css_colors(css, ':root');
-    const dark = {...light, ...css_colors(css, ':root[data-theme="dark"]')};
+    const light = colors_from_css(css, ':root');
+    const dark = {...light, ...colors_from_css(css, ':root[data-theme="dark"]')};
     for (const colors of [light, dark]) {
-        const ratio = contrast_ratio('#ffffff', colors.accent);
+        const ratio = contrast_ratio_of('#ffffff', colors.accent);
         assert.ok(ratio >= 4.5, `white on ${colors.accent}: ${ratio.toFixed(2)} to 1`);
     }
 }
 
-function css_colors(css, selector)
+function colors_from_css(css, selector)
 {
     const block = css.slice(css.indexOf(`${selector} {`)).split('}')[0];
     return Object.fromEntries([...block.matchAll(/--([a-z-]+): (#[0-9a-f]{6});/g)].map(v => [v[1], v[2]]));
 }
 
-function contrast_ratio(a, b)
+function contrast_ratio_of(a, b)
 {
-    const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+    const [low, high] = [luminance_of(a), luminance_of(b)].sort((x, y) => x - y);
     return (high + 0.05)/(low + 0.05);
 }
 
 // The relative luminance of WCAG 2.2.
-function luminance(color)
+function luminance_of(color)
 {
-    const [r, g, b] = [1, 3, 5].map(function (i) {
-        const v = parseInt(color.slice(i, i + 2), 16)/255;
-        return (v <= 0.04045) ? v/12.92 : ((v + 0.055)/1.055)**2.4;
+    const [r, g, b] = [1, 3, 5].map(function (offset) {
+        const channel = parseInt(color.slice(offset, offset + 2), 16)/255;
+        return (channel <= 0.04045) ? channel/12.92 : ((channel + 0.055)/1.055)**2.4;
     });
     return (0.2126*r) + (0.7152*g) + (0.0722*b);
 }

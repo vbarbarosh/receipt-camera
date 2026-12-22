@@ -53,8 +53,9 @@ async function photos_at_once_check(receipts_dir)
     const responses = await Promise.all(photos.map(v => photo_send(v)));
     const replies = await Promise.all(responses.map(v => v.json()));
     assert.equal(new Set(replies.map(v => v.saved)).size, photos.length, JSON.stringify(replies));
-    for (const [i, reply] of replies.entries()) {
-        assert.ok(fs.readFileSync(path.join(receipts_dir, reply.saved)).equals(photos[i]), `${reply.saved} holds another photo`);
+    for (let i = 0, end = replies.length; i < end; ++i) {
+        const {saved} = replies[i];
+        assert.ok(fs.readFileSync(path.join(receipts_dir, saved)).equals(photos[i]), `${saved} holds another photo`);
     }
 }
 
