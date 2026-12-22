@@ -1,10 +1,13 @@
 # Server
 
-Needs docker or podman for `bin/run`, and Node.js to run the pieces
-separately. One-time: run `bin/configure` — it installs the npm
-dependencies and, when missing, the apk build toolchain (JDK 25 +
-Android build-tools/platform, ~350 MB into `src/android/toolchain/`) — then
-`bin/build`, which builds the `receipt-camera` image.
+Needs Node.js and docker, or podman with its `docker` command (the package
+`podman-docker`).
+
+One-time: `bin/configure` installs what is missing: the tools the scripts call
+(`curl`, `moreutils`, `unzip` and `zip`; on Debian and Ubuntu, with `sudo`, whose
+password it asks for at the start), the npm dependencies and the apk build
+toolchain (JDK 25 + Android build-tools/platform, ~350 MB into
+`src/android/toolchain/`). Then `bin/build` builds the `receipt-camera` image.
 
 `bin/run` starts the http server and the receipt parser together in the
 current directory, inside the image, on the laptop's own network; Ctrl-C stops

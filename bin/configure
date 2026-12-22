@@ -21,6 +21,33 @@ cd $tempdir
 
 cd $scriptdir/..
 
+for tool in docker npm; do
+    if ! command -v $tool >/dev/null; then
+        echo "$tool: not found; docs/server.md says what this needs" >&2
+        exit 1
+    fi
+done
+
+# The other tools the scripts here call, each with the package it comes in.
+# What is missing is installed first: sudo asks for its password before any
+# work, and never in the middle.
+packages=()
+for pair in curl:curl ts:moreutils unzip:unzip zip:zip; do
+    if ! command -v ${pair%:*} >/dev/null; then
+        packages+=(${pair#*:})
+    fi
+done
+if test ${#packages[@]} -gt 0; then
+    if ! command -v apt-get >/dev/null; then
+        echo "install these first: ${packages[*]}" >&2
+        exit 1
+    fi
+    echo "installing ${packages[*]}"
+    sudo -v
+    sudo -n apt-get update
+    sudo -n apt-get install -y ${packages[@]}
+fi
+
 # One shared clock for the whole run: the single ts opens "[MM:SS" and each
 # line's own "component]" label closes it. Separator lines carry a bare "]";
 # the final sed glues it to the timestamp: "[00:01 ]" -> "[00:01]".
