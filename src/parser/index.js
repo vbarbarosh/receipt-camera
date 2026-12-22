@@ -53,7 +53,8 @@ const wechat_helper = fs_path_join(__dirname, 'qr_wechat.py');
 // buffer at 6000px; past that a variant would be truncated rather than decoded.
 const qr_max_long_side = 6000;
 
-// Files whose processing hit a transient error (network), name -> retry-at ms.
+// Files whose processing hit a transient error (network) or one no stage
+// expects, name -> retry-at ms.
 const retry_cooldown = new Map();
 
 // Preferred engines, each with a built-in fallback: rembg for receipt
@@ -769,7 +770,17 @@ async function photo_process(root_uid, dir, name)
     const group_uid = log_group_spawn(root_uid);
     const start = performance.now();
     log(group_uid, 'photo_begin', `name=${format_log_value(name)}`);
-    const out = await photo_process_stages(group_uid, dir, name);
+
+    let out = null;
+    try {
+        out = await photo_process_stages(group_uid, dir, name);
+    }
+    catch (error) {
+        // No stage expects it, a photo moved away for one. It ends this photo;
+        // the photos after it are still parsed.
+        retry_cooldown.set(name, Date.now() + retry_cooldown_ms);
+        log(group_uid, 'photo_stage_error', `error=${format_log_value(error.message.trim().split('\n').slice(0, 2).join(' '))}`);
+    }
     const elapsed = format_seconds(performance.now() - start);
     if ((out !== null) && (out.status !== 'failed')) {
         log(group_uid, 'photo_end_ok', `${elapsed} status=${out.status} target=${format_log_value(out.target)}`);
