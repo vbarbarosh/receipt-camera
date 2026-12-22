@@ -64,10 +64,18 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Timer;
+import java.util.TimerTask;
 
 public class MainActivity extends Activity
 {
     private static final String default_server = "http://192.168.100.44:8080";
+    // The laptop answers in milliseconds. A photo of some MB is written to its
+    // disk before the answer, an update is read in pieces: each may take longer.
+    private static final int connect_timeout_ms = 3000;
+    private static final int answer_timeout_ms = 3000;
+    private static final int photo_timeout_ms = 30000;
+    private static final int upload_limit_ms = 60000;
     private static final int detect_h = 120;
     private static final int detect_w = 90;
 
@@ -410,10 +418,7 @@ public class MainActivity extends Activity
         retry.setVisibility(View.GONE);
         new Thread(() -> {
             try {
-                HttpURLConnection connection =
-                    (HttpURLConnection) new URL(server() + "/apk-version.txt").openConnection();
-                connection.setConnectTimeout(3000);
-                connection.setReadTimeout(3000);
+                HttpURLConnection connection = open_connection("/apk-version.txt", answer_timeout_ms);
                 int code = connection.getResponseCode();
                 String body = read_body(connection).trim();
                 connection.disconnect();
@@ -469,9 +474,7 @@ public class MainActivity extends Activity
         status.setText("downloading update…");
         new Thread(() -> {
             try {
-                HttpURLConnection connection =
-                    (HttpURLConnection) new URL(server() + "/receipt-camera.apk").openConnection();
-                connection.setConnectTimeout(3000);
+                HttpURLConnection connection = open_connection("/receipt-camera.apk", photo_timeout_ms);
                 InputStream in = connection.getInputStream();
                 FileOutputStream out = new FileOutputStream(new File(getCacheDir(), "update.apk"));
                 byte[] chunk = new byte[65536];
@@ -1535,8 +1538,17 @@ public class MainActivity extends Activity
     // not on the screen's thread
     private String send_photo(byte[] jpeg) throws Exception
     {
-        HttpURLConnection connection =
-            (HttpURLConnection) new URL(server() + "/upload").openConnection();
+        HttpURLConnection connection = open_connection("/upload", photo_timeout_ms);
+        // Writing has no time limit of its own: a laptop put to sleep in the
+        // middle of a photo is given up from outside.
+        Timer limit = new Timer("upload-limit", true);
+        limit.schedule(new TimerTask() {
+            @Override
+            public void run()
+            {
+                connection.disconnect();
+            }
+        }, upload_limit_ms);
         try {
             connection.setDoOutput(true);
             connection.setRequestMethod("POST");
@@ -1555,6 +1567,7 @@ public class MainActivity extends Activity
                 throw new Exception("not saved, http " + code);
             return body;
         } finally {
+            limit.cancel();
             connection.disconnect();
         }
     }
@@ -1618,6 +1631,15 @@ public class MainActivity extends Activity
             lines.add(refused_count + " refused by the laptop: " + refused_message);
         waiting_view.setText(String.join("\n", lines));
         waiting_view.setVisibility(lines.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    // Without both limits a laptop gone silent holds the thread for good.
+    private HttpURLConnection open_connection(String path, int read_timeout_ms) throws Exception
+    {
+        HttpURLConnection connection = (HttpURLConnection) new URL(server() + path).openConnection();
+        connection.setConnectTimeout(connect_timeout_ms);
+        connection.setReadTimeout(read_timeout_ms);
+        return connection;
     }
 
     private String read_body(HttpURLConnection connection) throws Exception
@@ -1691,8 +1713,7 @@ public class MainActivity extends Activity
     {
         new Thread(() -> {
             try {
-                HttpURLConnection connection =
-                    (HttpURLConnection) new URL(server() + "/client-log").openConnection();
+                HttpURLConnection connection = open_connection("/client-log", answer_timeout_ms);
                 connection.setDoOutput(true);
                 connection.setRequestMethod("POST");
                 connection.setRequestProperty("Content-Type", "application/json");
