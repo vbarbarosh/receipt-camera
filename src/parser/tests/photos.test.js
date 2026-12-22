@@ -22,6 +22,9 @@ const NO_RECEIPT_PHOTOS = [
     ['2-shop-code.jpg', 1, 'https://shop.example/menu', 'follow us'],
     ['3-bakery.jpg', 1, `${TAX_SITE}/BAKERY`, 'BRUTARIE'],
 ];
+const OCR_PHOTOS = [
+    ['1-discount.jpg', 1, '-', 'MARKET EXEMPLU SRL', 'SUBTOTAL 100.00', 'REDUCERE -10.00', 'TOTAL LEI 90.00', 'NUMERAR LEI 90.00', 'REST LEI 0.00', '21-12-2026 13:05'],
+];
 const SILENT_PHOTOS = [
     ['1-silent.jpg', 1, `${TAX_SITE}/SILENT`, 'follow us'],
     ['2-behind-it.jpg', 1, `${TAX_SITE}/BAKERY`, 'follow us'],
@@ -36,14 +39,16 @@ async function main()
 {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'receipt-photos-test-'));
     try {
-        const [one_name, no_receipt, silent, waiting] = await Promise.all([
+        const [one_name, no_receipt, ocr, silent, waiting] = await Promise.all([
             folder_parse(path.join(root, 'one-name'), ONE_NAME_PHOTOS),
             folder_parse(path.join(root, 'no-receipt'), NO_RECEIPT_PHOTOS),
+            folder_parse(path.join(root, 'ocr'), OCR_PHOTOS),
             folder_parse(path.join(root, 'silent'), SILENT_PHOTOS),
             folder_watch(path.join(root, 'waiting'), WAITING_PHOTOS, /retry_in=240/),
         ]);
         one_name_check(one_name);
         no_receipt_check(no_receipt);
+        ocr_check(ocr);
         silent_check(silent);
         waiting_check(waiting);
         console.log('Passed: every record right, and no photo stopped another');
@@ -82,6 +87,12 @@ function no_receipt_check({output, records_by_name, urls})
     assert.deepEqual(urls, [`${TAX_SITE}/BAKERY`]);
 }
 
+function ocr_check({output, records_by_name})
+{
+    assert.deepEqual(Object.keys(records_by_name), ['20261221_1305_market_90'], output);
+    assert.equal(records_by_name['20261221_1305_market_90'].ocr.total_confirmed, true);
+}
+
 // Asked three times for the first photo, and not at all for the one behind it.
 function silent_check({output, urls})
 {
@@ -99,6 +110,7 @@ async function folder_parse(dir, photos)
 {
     folder_fill(dir, photos);
     const tax_site_log = `${dir}.tax-site.log`;
+    fs.writeFileSync(tax_site_log, '');
     const {code, output} = await parser_run(dir, tax_site_log);
     assert.equal(code, 0, output);
     const records_by_name = {};

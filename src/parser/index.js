@@ -688,7 +688,8 @@ function parse_ocr_text(text)
         return Number(s.replace(/\s/g, '').replace(',', '.'));
     }
     let m;
-    if ((m = text.match(new RegExp(String.raw`TOTAL(?:\s+LEI)?\s*[.:]*\s*${amount_pattern}`, 'i')))) {
+    // With a discount the subtotal is printed first.
+    if ((m = text.match(new RegExp(String.raw`(?<!SUB[\s-]*)TOTAL(?:\s+LEI)?\s*[.:]*\s*${amount_pattern}`, 'i')))) {
         out.total = amount_from_text(m[1]);
     }
     const numerar = (m = text.match(new RegExp(String.raw`NUMERAR(?:\s+LEI)?\s*[.:]*\s*${amount_pattern}`, 'i'))) ? amount_from_text(m[1]) : null;
