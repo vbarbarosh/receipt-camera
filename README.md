@@ -1,13 +1,13 @@
-# Receipt Camera
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/cover-dark.png">
+  <img alt="Receipt Camera" src="img/cover.png">
+</picture>
 
-![Receipt Camera](img/cover-light.png)
+# receipt-camera
 
-Point your phone at a receipt, take the picture with the phone's own camera
-app, and the photo lands in a folder on your laptop — with a clean,
-straightened, named copy next to it. No app store — the "app" is a web page
-served by your laptop, added to the phone's home screen.
+Point your phone at a receipt, and a clean, straightened, named copy of the photo lands in a folder on your laptop.
 
-## Start
+## Quick start
 
     bin/configure
     bin/build
@@ -16,11 +16,19 @@ served by your laptop, added to the phone's home screen.
 
 `bin/run` starts the http server and the receipt parser in the current
 directory; Ctrl-C stops both. The startup log prints the URL(s) to open on the
-phone.
+phone. No app store: the "app" is a web page served by your laptop, added to
+the phone's home screen, and it takes the picture with the phone's own camera
+app.
 
-## Docs
+## Documentation
 
-- [Server](docs/server.md) — ports, folders, running pieces separately
-- [Phone](docs/phone.md) — one-time setup and daily use
-- [Android app](docs/android.md) — one-tap capture, updates, keystore
-- [Troubleshooting](docs/troubleshooting.md)
+Full documentation: **[docs/](docs)**
+
+* [Server](docs/server.md) — ports, folders, running pieces separately
+* [Phone](docs/phone.md) — one-time setup and daily use
+* [Android app](docs/android.md) — one-tap capture, updates, keystore
+* [Troubleshooting](docs/troubleshooting.md)
+
+## License
+
+[MIT](LICENSE)
