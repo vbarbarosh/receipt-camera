@@ -1,8 +1,11 @@
 // What the page promises to everyone who opens it, read from its own files.
 const assert = require('node:assert/strict');
 const cli = require('@vbarbarosh/node-helpers/src/cli');
+const fs = require('node:fs');
 const fs_path_join = require('@vbarbarosh/node-helpers/src/fs_path_join');
 const fs_read_utf8 = require('@vbarbarosh/node-helpers/src/fs_read_utf8');
+const os = require('node:os');
+const page_version_read = require('../page_version_read');
 
 const public_dir = fs_path_join(__dirname, '../public');
 
@@ -16,6 +19,7 @@ async function main()
     contrast_check(css);
     spoken_check(html);
     theme_icon_check(css);
+    await version_check();
     console.log('Passed: the page keeps its promises');
 }
 
@@ -38,6 +42,29 @@ function theme_icon_check(css)
 {
     assert.match(css, /:root\[data-theme="light"\] \.icon-sun \{\n    display: block;/);
     assert.match(css, /:root\[data-theme="dark"\] \.icon-moon \{\n    display: block;/);
+}
+
+// A changed file is a new version; an app built beside the page is not.
+async function version_check()
+{
+    const dir = fs.mkdtempSync(fs_path_join(os.tmpdir(), 'receipt-page-test-'));
+    try {
+        file_write(dir, 'app.js', new Date(2026, 11, 21, 13, 5, 10));
+        file_write(dir, 'style.css', new Date(2026, 11, 21, 13, 5, 9));
+        file_write(dir, 'receipt-camera.apk', new Date(2026, 11, 21, 14, 0, 0));
+        assert.equal(await page_version_read(dir), '2026/12/21 13:05:10');
+        file_write(dir, 'style.css', new Date(2026, 11, 22, 9, 30, 0));
+        assert.equal(await page_version_read(dir), '2026/12/22 09:30:00');
+    }
+    finally {
+        fs.rmSync(dir, {recursive: true, force: true});
+    }
+}
+
+function file_write(dir, name, changed_at)
+{
+    fs.writeFileSync(fs_path_join(dir, name), name);
+    fs.utimesSync(fs_path_join(dir, name), changed_at, changed_at);
 }
 
 // White on the button's blue, in both themes: 4.5 to 1 or more (WCAG 1.4.3).

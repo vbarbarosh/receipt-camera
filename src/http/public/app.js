@@ -1,7 +1,7 @@
 import make_outbox from './make_outbox.js';
 import make_photo_store from './make_photo_store.js';
+import version from './version.js';
 
-const version = 21;
 const SEND_TIMEOUT_MS = 60000;
 
 const apk_link = document.getElementById('apk_link');
@@ -28,7 +28,8 @@ main();
 
 function main()
 {
-    document.getElementById('version').textContent = `v${version}`;
+    // version.js is no file: the server answers with the time the page last changed
+    document.getElementById('version').textContent = version;
 
     // theme: stamped by index.html before the first paint; the toggle saves the choice
     theme_toggle.addEventListener('click', function () {

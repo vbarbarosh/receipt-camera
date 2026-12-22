@@ -66,6 +66,10 @@ async function odd_paths_check()
     const has_apk = (await fetch(`${base_url}/receipt-camera.apk`)).status === 200;
     const version = await (await fetch(`${base_url}/apk-version.txt`)).text();
     assert.equal(Number(version) > 0, has_apk, version);
+    // The page's version is a module it imports.
+    const page_version = await fetch(`${base_url}/version.js`);
+    assert.equal(page_version.headers.get('content-type'), 'text/javascript');
+    assert.match(await page_version.text(), /^export default '\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d';\n$/);
     const missing = await fetch(`${base_url}/no-such-file?token=1`);
     const reply = await missing.json();
     assert.equal(missing.status, 404);

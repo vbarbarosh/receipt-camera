@@ -18,6 +18,7 @@ const ignore = require('@vbarbarosh/node-helpers/src/ignore');
 const log = require('../helpers/log');
 const log_group_spawn = require('../helpers/log_group_spawn');
 const os = require('os');
+const page_version_read = require('./page_version_read');
 const path = require('path');
 
 const public_dir = fs_path_join(__dirname, 'public');
@@ -90,6 +91,10 @@ async function request_route(req, res)
     }
     if (req.url === '/apk-version.txt') {
         await apk_version_get(req, res);
+        return;
+    }
+    if (req.url === '/version.js') {
+        await page_version_get(req, res);
         return;
     }
     await static_get(req, res);
@@ -169,6 +174,16 @@ async function apk_version_get(req, res)
     const version = has_apk ? await fs_read_buffer(fs_path_join(public_dir, 'apk-version.txt')) : '0\n';
     res.writeHead(200, {'cache-control': 'no-store', 'content-type': 'text/plain'});
     res.end(version);
+}
+
+// GET /version.js
+// The page loads it with its other modules: the version it shows is that of
+// the copy on the phone, though a newer one may lie here by now.
+async function page_version_get(req, res)
+{
+    const version = await page_version_read(public_dir);
+    res.writeHead(200, {'cache-control': 'no-store', 'content-type': 'text/javascript'});
+    res.end(`export default '${version}';\n`);
 }
 
 // GET /<path>
