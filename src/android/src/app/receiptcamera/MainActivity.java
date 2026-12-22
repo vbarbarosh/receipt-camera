@@ -120,7 +120,7 @@ public class MainActivity extends Activity
     private String camera_id;
     private volatile boolean capture_ready = false;
     private volatile long capture_trigger_ms = 0;
-    private boolean connected = false;
+    private volatile boolean connected = false;
     private float detect_angle_deg = 0f;
     private float detect_area = 0f;
     private final RectF detect_box = new RectF();
@@ -412,6 +412,8 @@ public class MainActivity extends Activity
 
     private void check_server()
     {
+        // of the last check: the laptop may be gone since
+        connected = false;
         retry.setVisibility(View.GONE);
         if (server().isEmpty()) {
             // the first start: only the person knows it, bin/run prints it
@@ -1606,6 +1608,9 @@ public class MainActivity extends Activity
                 status.setText(saved_count + (auto_enabled
                     ? " saved — show the next receipt" : " saved this session"));
                 show_outbox(is_waiting ? waiting : 0);
+                // the laptop is back, and the screen still waits for it
+                if (!connected)
+                    check_server();
             });
         }
 

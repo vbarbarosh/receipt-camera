@@ -8,13 +8,13 @@ Chrome to install unknown apps when Android asks (one-time), open, grant camera
 access. The first start asks for the laptop's address, the one `bin/run` prints;
 the "server" button in the top-right corner changes it later.
 
-The app refuses to start without the server: on launch it fetches
-`/apk-version.txt` — reachable and current means the camera opens; unreachable
-shows a retry screen instead (photos can never be shot into the void). A laptop
-that goes away later loses nothing either: each shot stays on the phone, over a
-closed app too, until the laptop has saved it. The open app sends them by
-itself, and its screen says how many wait. A phone with no room to keep a shot
-sends it at once, and says so when that fails.
+The app refuses to start without the server: on launch, and each time it is
+taken up again, it fetches `/apk-version.txt` — reachable and current means the
+camera opens; unreachable shows a retry screen instead (photos can never be shot
+into the void). A laptop that goes away later loses nothing either: each shot
+stays on the phone, over a closed app too, until the laptop has saved it. The
+open app sends them by itself, and its screen says how many wait. A phone with
+no room to keep a shot sends it at once, and says so when that fails.
 
 When the server holds a newer apk, the app offers "Update now": it downloads the
 apk itself and opens the system installer — two taps, no browser. Publishing an
