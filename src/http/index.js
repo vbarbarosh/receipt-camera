@@ -4,7 +4,6 @@ const format_log_value = require('../helpers/format_log_value');
 const fs_append_utf8 = require('@vbarbarosh/node-helpers/src/fs_append_utf8');
 const fs_exists = require('@vbarbarosh/node-helpers/src/fs_exists');
 const fs_mkdirp = require('@vbarbarosh/node-helpers/src/fs_mkdirp');
-const fs_path_basename = require('@vbarbarosh/node-helpers/src/fs_path_basename');
 const fs_path_extname = require('@vbarbarosh/node-helpers/src/fs_path_extname');
 const fs_path_join = require('@vbarbarosh/node-helpers/src/fs_path_join');
 const fs_path_resolve = require('@vbarbarosh/node-helpers/src/fs_path_resolve');
@@ -101,12 +100,11 @@ function upload_post(req, res)
             return;
         }
         const ext = ext_by_mime[req.headers['content-type']] ?? '.jpg';
-        const file_path = await find_receipt_path(ext);
-        await fs_write(file_path, Buffer.concat(chunks));
+        const name = await receipt_write(ext, Buffer.concat(chunks));
         const kb = Math.round(received_bytes/1024);
-        log(group_uid, 'upload_saved', `file=${format_log_value(fs_path_basename(file_path))} kb=${kb}`);
+        log(group_uid, 'upload_saved', `file=${format_log_value(name)} kb=${kb}`);
         res.writeHead(200, {'content-type': 'application/json'});
-        res.end(JSON.stringify({saved: fs_path_basename(file_path), kb}));
+        res.end(JSON.stringify({saved: name, kb}));
     });
 }
 
@@ -157,20 +155,30 @@ function format_phone_report(body)
     return `version=${format_log_value(report.version)} event=${format_log_value(report.event)} detail=${format_log_value(report.detail)}`;
 }
 
-async function find_receipt_path(ext)
+// The write itself claims the name: "wx" fails when the file is there, so
+// two photos of one second are never written over each other.
+async function receipt_write(ext, photo)
 {
-    const now = new Date();
-    const date = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
-    const time = `${pad2(now.getHours())}-${pad2(now.getMinutes())}-${pad2(now.getSeconds())}`;
-    const base = `receipt_${date}_${time}`;
-
-    let out = fs_path_join(receipts_dir, `${base}${ext}`);
-    let counter = 2;
-    while (await fs_exists(out)) {
-        out = fs_path_join(receipts_dir, `${base}_${counter}${ext}`);
-        counter += 1;
+    const base = receipt_base_from_date(new Date());
+    for (let counter = 1; ; ++counter) {
+        const name = (counter === 1) ? `${base}${ext}` : `${base}_${counter}${ext}`;
+        try {
+            await fs_write(fs_path_join(receipts_dir, name), photo, {flag: 'wx'});
+            return name;
+        }
+        catch (error) {
+            if (error.code !== 'EEXIST') {
+                throw error;
+            }
+        }
     }
-    return out;
+}
+
+function receipt_base_from_date(date)
+{
+    const ymd = `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+    const hms = `${pad2(date.getHours())}-${pad2(date.getMinutes())}-${pad2(date.getSeconds())}`;
+    return `receipt_${ymd}_${hms}`;
 }
 
 function pad2(value)
