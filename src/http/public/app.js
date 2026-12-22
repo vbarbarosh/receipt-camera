@@ -144,7 +144,7 @@ async function upload(blob)
         });
         const result = await res.json();
         if (result.saved === undefined) {
-            throw new Error(result.error);
+            throw new Error(result.message);
         }
         saved_count += 1;
         play_shutter();

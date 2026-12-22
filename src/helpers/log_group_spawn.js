@@ -1,9 +1,10 @@
 const crypto = require('crypto');
 const log = require('./log');
 
-function log_group_spawn(parent_uid = null)
+// The prefix says what the group is, "req_" a request, and is part of its uid.
+function log_group_spawn(parent_uid = null, prefix = '')
 {
-    const out = crypto.randomBytes(6).toString('hex');
+    const out = `${prefix}${crypto.randomBytes(6).toString('hex')}`;
     if (parent_uid === null) {
         log(out, 'group_spawn');
     }

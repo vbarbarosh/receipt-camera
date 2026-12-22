@@ -1,13 +1,15 @@
+const RequestError = require('./RequestError');
 const cli = require('@vbarbarosh/node-helpers/src/cli');
 const dependencies_check = require('../parser/dependencies_check');
 const format_log_value = require('../helpers/format_log_value');
 const fs_append_utf8 = require('@vbarbarosh/node-helpers/src/fs_append_utf8');
-const fs_exists = require('@vbarbarosh/node-helpers/src/fs_exists');
 const fs_mkdirp = require('@vbarbarosh/node-helpers/src/fs_mkdirp');
 const fs_path_extname = require('@vbarbarosh/node-helpers/src/fs_path_extname');
 const fs_path_join = require('@vbarbarosh/node-helpers/src/fs_path_join');
 const fs_path_resolve = require('@vbarbarosh/node-helpers/src/fs_path_resolve');
 const fs_read_buffer = require('@vbarbarosh/node-helpers/src/fs_read_buffer');
+const fs_rmf = require('@vbarbarosh/node-helpers/src/fs_rmf');
+const fs_stat = require('@vbarbarosh/node-helpers/src/fs_stat');
 const fs_write = require('@vbarbarosh/node-helpers/src/fs_write');
 const http = require('http');
 const log = require('../helpers/log');
@@ -53,15 +55,7 @@ async function main()
     await fs_mkdirp(receipts_dir);
 
     const server = http.createServer(function (req, res) {
-        if ((req.method === 'POST') && (req.url === '/upload')) {
-            upload_post(req, res);
-            return;
-        }
-        if ((req.method === 'POST') && (req.url === '/client-log')) {
-            client_log_post(req, res);
-            return;
-        }
-        static_get(req, res);
+        request_route(req, res).catch(e => request_fail(req, res, e));
     });
 
     server.listen(port, '0.0.0.0', function () {
@@ -73,54 +67,79 @@ async function main()
     });
 }
 
-// POST /upload (body, header:content-type)
-function upload_post(req, res)
+async function request_route(req, res)
 {
-    const chunks = [];
+    if ((req.method === 'POST') && (req.url === '/upload')) {
+        await upload_post(req, res);
+        return;
+    }
+    if ((req.method === 'POST') && (req.url === '/client-log')) {
+        await client_log_post(req, res);
+        return;
+    }
+    await static_get(req, res);
+}
+
+// Every error of a request ends here, and the server goes on. Only the
+// message of a RequestError is written for the person; for any other error
+// the answer holds the uid that finds it in the log, and nothing of the error.
+function request_fail(req, res, error)
+{
+    const request_uid = log_group_spawn(group_uid, 'req_');
+    const is_refusal = error instanceof RequestError;
+    log(request_uid, 'request_error', `method=${req.method} path=${format_log_value(req.url.split('?')[0])} error=${format_log_value(error.message)}`);
+    if (res.headersSent || res.destroyed) {
+        res.destroy();
+        return;
+    }
+    const message = is_refusal ? error.message : `Failed • ${request_uid}`;
+    res.writeHead(is_refusal ? error.status : 500, {'connection': 'close', 'content-type': 'application/json'});
+    // What is left of a refused body is not read.
+    res.end(JSON.stringify({message, request_uid}), () => req.destroy());
+}
+
+// The whole body, refused as soon as it passes the limit. The request stays
+// open then, so that it can still be answered.
+async function request_body_read(req, max_bytes)
+{
     let received_bytes = 0;
 
-    req.on('data', function (chunk) {
+    const chunks = [];
+    for await (const chunk of req.iterator({destroyOnReturn: false})) {
         received_bytes += chunk.length;
-        if (received_bytes > max_upload_bytes) {
-            res.writeHead(413, {'content-type': 'application/json'});
-            res.end(JSON.stringify({error: 'too large'}));
-            req.destroy();
-            return;
+        if (received_bytes > max_bytes) {
+            throw new RequestError(413, 'too large');
         }
         chunks.push(chunk);
-    });
+    }
+    return Buffer.concat(chunks);
+}
 
-    req.on('end', async function () {
-        if (res.writableEnded) {
-            return;
-        }
-        if (received_bytes === 0) {
-            res.writeHead(400, {'content-type': 'application/json'});
-            res.end(JSON.stringify({error: 'empty body'}));
-            return;
-        }
-        const ext = ext_by_mime[req.headers['content-type']] ?? '.jpg';
-        const name = await receipt_write(ext, Buffer.concat(chunks));
-        const kb = Math.round(received_bytes/1024);
-        log(group_uid, 'upload_saved', `file=${format_log_value(name)} kb=${kb}`);
-        res.writeHead(200, {'content-type': 'application/json'});
-        res.end(JSON.stringify({saved: name, kb}));
-    });
+// POST /upload (body, header:content-type)
+async function upload_post(req, res)
+{
+    const photo = await request_body_read(req, max_upload_bytes);
+    if (photo.length === 0) {
+        throw new RequestError(400, 'empty body');
+    }
+    const ext = ext_by_mime[req.headers['content-type']] ?? '.jpg';
+    const name = await receipt_write(ext, photo);
+    const kb = Math.round(photo.length/1024);
+    log(group_uid, 'upload_saved', `file=${format_log_value(name)} kb=${kb}`);
+    res.writeHead(200, {'content-type': 'application/json'});
+    res.end(JSON.stringify({saved: name, kb}));
 }
 
 // POST /client-log (body)
 // A phone event, echoed to the console and appended to phone.log.
-function client_log_post(req, res)
+async function client_log_post(req, res)
 {
-    const chunks = [];
-    req.on('data', v => chunks.push(v));
-    req.on('end', async function () {
-        const details = format_phone_report(Buffer.concat(chunks).toString());
-        log(group_uid, 'phone_report', details);
-        await fs_append_utf8(fs_path_join(receipts_dir, 'phone.log'), `[${new Date().toISOString()}][${group_uid}][phone_report] ${details}\n`);
-        res.writeHead(204);
-        res.end();
-    });
+    const body = await request_body_read(req, max_upload_bytes);
+    const details = format_phone_report(body.toString());
+    log(group_uid, 'phone_report', details);
+    await fs_append_utf8(fs_path_join(receipts_dir, 'phone.log'), `[${new Date().toISOString()}][${group_uid}][phone_report] ${details}\n`);
+    res.writeHead(204);
+    res.end();
 }
 
 // GET /<path>
@@ -130,10 +149,8 @@ async function static_get(req, res)
     const relative = (url_path === '/') ? 'index.html' : url_path.slice(1);
     const file_path = fs_path_join(public_dir, relative);
 
-    if (!file_path.startsWith(public_dir + path.sep) || !(await fs_exists(file_path))) {
-        res.writeHead(404, {'content-type': 'text/plain'});
-        res.end('not found');
-        return;
+    if (!file_path.startsWith(`${public_dir}${path.sep}`) || !(await is_file(file_path))) {
+        throw new RequestError(404, 'not found');
     }
 
     res.writeHead(200, {
@@ -143,13 +160,26 @@ async function static_get(req, res)
     res.end(await fs_read_buffer(file_path));
 }
 
+async function is_file(file_path)
+{
+    try {
+        return (await fs_stat(file_path)).isFile();
+    }
+    catch {
+        return false;
+    }
+}
+
 function format_phone_report(body)
 {
-    let report;
+    let report = null;
     try {
         report = JSON.parse(body);
     }
     catch {
+        // not JSON
+    }
+    if ((report === null) || (typeof report !== 'object')) {
         return `invalid=${format_log_value(body.slice(0, 200))}`;
     }
     return `version=${format_log_value(report.version)} event=${format_log_value(report.event)} detail=${format_log_value(report.detail)}`;
@@ -162,14 +192,18 @@ async function receipt_write(ext, photo)
     const base = receipt_base_from_date(new Date());
     for (let counter = 1; ; ++counter) {
         const name = (counter === 1) ? `${base}${ext}` : `${base}_${counter}${ext}`;
+        const file_path = fs_path_join(receipts_dir, name);
         try {
-            await fs_write(fs_path_join(receipts_dir, name), photo, {flag: 'wx'});
+            await fs_write(file_path, photo, {flag: 'wx'});
             return name;
         }
         catch (error) {
-            if (error.code !== 'EEXIST') {
-                throw error;
+            if (error.code === 'EEXIST') {
+                continue;
             }
+            // Half a photo, cut off by a full disk, would be parsed as one.
+            await fs_rmf(file_path);
+            throw error;
         }
     }
 }
