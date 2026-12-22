@@ -8,10 +8,13 @@
 # The container runs as the unprivileged "node" user (uid 1000). When the
 # mounted folder belongs to another uid, add --user "$(id -u):$(id -g)"
 # (docker) or --userns=keep-id (podman).
+#
+# Both base images are named by digest, so that every build starts from the same
+# one; a newer one is a new line here. Debian's own packages are the build day's.
 
 # ---- stage 1: the apk (JDK 25 + Android build-tools, downloaded by bin/configure)
 
-FROM debian:trixie-slim AS apk
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS apk
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl unzip zip \
@@ -27,7 +30,7 @@ RUN bin/build
 
 # ---- stage 2: the server
 
-FROM node:26-trixie-slim
+FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 
 # convert (ImageMagick), tesseract with ron+eng, python3 for rembg and the
 # native QR scanners. Debian's python is externally managed, so the python
@@ -43,8 +46,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 ENV PATH=/opt/venv/bin:$PATH
+COPY src/parser/constraints.txt /opt/constraints.txt
 RUN python3 -m venv /opt/venv \
-    && pip install --no-cache-dir \
+    && pip install --no-cache-dir --constraint /opt/constraints.txt \
         'rembg[cpu,cli]==2.0.87' \
         opencv-contrib-python-headless==5.0.0.93 \
         zxing-cpp==3.1.1
