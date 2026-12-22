@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const cli = require('@vbarbarosh/node-helpers/src/cli');
 const fs = require('node:fs');
 const fs_path_join = require('@vbarbarosh/node-helpers/src/fs_path_join');
+const fs_read_buffer = require('@vbarbarosh/node-helpers/src/fs_read_buffer');
+const fs_read_json = require('@vbarbarosh/node-helpers/src/fs_read_json');
 const fs_read_utf8 = require('@vbarbarosh/node-helpers/src/fs_read_utf8');
 const os = require('node:os');
 const page_version_read = require('../page_version_read');
@@ -19,6 +21,7 @@ async function main()
     contrast_check(css);
     spoken_check(html);
     theme_icon_check(css);
+    await icons_check(html);
     await version_check();
     console.log('Passed: the page keeps its promises');
 }
@@ -42,6 +45,23 @@ function theme_icon_check(css)
 {
     assert.match(css, /:root\[data-theme="light"\] \.icon-sun \{\n    display: block;/);
     assert.match(css, /:root\[data-theme="dark"\] \.icon-moon \{\n    display: block;/);
+}
+
+// A tab and a home screen find their icon, in the size it is said to have.
+async function icons_check(html)
+{
+    const linked = [...html.matchAll(/<link rel="(?:apple-touch-)?icon" href="([^"]+)"/g)].map(v => v[1]);
+    assert.deepEqual(linked, ['favicon.ico', 'icon.svg', 'apple-touch-icon.png']);
+    const {icons} = await fs_read_json(fs_path_join(public_dir, 'manifest.webmanifest'));
+    const sizes_by_name = {'apple-touch-icon.png': '180x180'};
+    for (const icon of icons.filter(v => v.type === 'image/png')) {
+        sizes_by_name[icon.src] = icon.sizes;
+    }
+    for (const [name, sizes] of Object.entries(sizes_by_name)) {
+        // A PNG has its width and height at these two places.
+        const png = await fs_read_buffer(fs_path_join(public_dir, name));
+        assert.equal(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`, sizes, name);
+    }
 }
 
 // A changed file is a new version; an app built beside the page is not.
