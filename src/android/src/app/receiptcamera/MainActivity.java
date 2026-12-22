@@ -69,7 +69,6 @@ import java.util.TimerTask;
 
 public class MainActivity extends Activity
 {
-    private static final String default_server = "http://192.168.100.44:8080";
     // The laptop answers in milliseconds. A photo of some MB is written to its
     // disk before the answer, an update is read in pieces: each may take longer.
     private static final int connect_timeout_ms = 3000;
@@ -175,6 +174,7 @@ public class MainActivity extends Activity
     private int saved_count = 0;
     private int sensor_orientation = 90;
     private SensorManager sensor_manager;
+    private AlertDialog server_dialog;
     private CameraCaptureSession session;
     private float shot_center_x = 0f;
     private float shot_center_y = 0f;
@@ -266,9 +266,7 @@ public class MainActivity extends Activity
             armed_since_ms = SystemClock.elapsedRealtime();
             auto_button.setText(auto_enabled ? "auto: on" : "auto: off");
             if (session != null)
-                status.setText(auto_enabled
-                    ? "hold steady over the receipt"
-                    : "hover over the receipt, tap the button");
+                show_ready();
         });
 
         light_mode = prefs().getString("light", "auto");
@@ -414,8 +412,14 @@ public class MainActivity extends Activity
 
     private void check_server()
     {
-        status.setText("connecting to server…");
         retry.setVisibility(View.GONE);
+        if (server().isEmpty()) {
+            // the first start: only the person knows it, bin/run prints it
+            status.setText("which address does the laptop print?");
+            show_server_dialog();
+            return;
+        }
+        status.setText("connecting to server…");
         new Thread(() -> {
             try {
                 HttpURLConnection connection = open_connection("/apk-version.txt", answer_timeout_ms);
@@ -443,10 +447,14 @@ public class MainActivity extends Activity
 
     private void proceed_to_camera()
     {
-        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[] {Manifest.permission.CAMERA}, 1);
-        else
-            maybe_open_camera();
+            return;
+        }
+        // a new address over an open camera: it will not open again and say so
+        if (session != null)
+            show_ready();
+        maybe_open_camera();
     }
 
     private int my_version_code()
@@ -689,9 +697,7 @@ public class MainActivity extends Activity
                     {
                         session = configured;
                         start_repeating();
-                        runOnUiThread(() -> status.setText(auto_enabled
-                            ? "hold steady over the receipt"
-                            : "hover over the receipt, tap the button"));
+                        runOnUiThread(() -> show_ready());
                     }
 
                     @Override
@@ -704,6 +710,13 @@ public class MainActivity extends Activity
         } catch (Exception error) {
             log("session-failed", error.toString());
         }
+    }
+
+    private void show_ready()
+    {
+        status.setText(auto_enabled
+            ? "hold steady over the receipt"
+            : "hover over the receipt, tap the button");
     }
 
     private void set_torch(boolean on)
@@ -1670,7 +1683,7 @@ public class MainActivity extends Activity
 
     private String server()
     {
-        return prefs().getString("server", default_server);
+        return prefs().getString("server", "");
     }
 
     private SharedPreferences prefs()
@@ -1680,18 +1693,25 @@ public class MainActivity extends Activity
 
     private void show_server_dialog()
     {
+        // still open from before the app was put aside
+        if (server_dialog != null && server_dialog.isShowing())
+            return;
         EditText input = new EditText(this);
-        input.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        input.setHint("http://192.168.1.23:8080");
         input.setText(server());
-        new AlertDialog.Builder(this)
+        server_dialog = new AlertDialog.Builder(this)
             .setTitle("Server address")
             .setView(input)
             .setPositiveButton("Save", (dialog, which) -> {
                 String value = input.getText().toString().trim();
                 while (value.endsWith("/"))
                     value = value.substring(0, value.length() - 1);
+                if (!value.isEmpty() && !value.contains("://"))
+                    value = "http://" + value;
                 prefs().edit().putString("server", value).apply();
                 toast("server: " + server());
+                check_server();
             })
             .setNegativeButton("Cancel", null)
             .show();

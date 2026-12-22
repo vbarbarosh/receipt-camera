@@ -5,8 +5,8 @@ in `src/android/`, rebuilt with `bin/build`, no Gradle needed). It shows a live
 viewfinder and takes full-quality stills at one tap per receipt, no confirm
 step, uploading to the same server. Install: tap the link on the phone, allow
 Chrome to install unknown apps when Android asks (one-time), open, grant camera
-access. The "server" button in its top-right corner sets the upload address
-(default `http://192.168.100.44:8080`).
+access. The first start asks for the laptop's address, the one `bin/run` prints;
+the "server" button in the top-right corner changes it later.
 
 The app refuses to start without the server: on launch it fetches
 `/apk-version.txt` — reachable and current means the camera opens; unreachable
