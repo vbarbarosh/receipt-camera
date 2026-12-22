@@ -16,6 +16,10 @@ const NO_RECEIPT_PHOTOS = [
     ['2-shop-code.jpg', 1, 'https://shop.example/menu', 'follow us'],
     ['3-bakery.jpg', 1, `${TAX_SITE}/BAKERY`, 'BRUTARIE'],
 ];
+const SILENT_PHOTOS = [
+    ['1-silent.jpg', 1, `${TAX_SITE}/SILENT`, 'follow us'],
+    ['2-behind-it.jpg', 1, `${TAX_SITE}/BAKERY`, 'follow us'],
+];
 const WAITING_PHOTOS = [
     ['1-not-on-the-tax-site.jpg', 1, `${TAX_SITE}/UNKNOWN`, 'follow us'],
 ];
@@ -26,11 +30,13 @@ async function main()
 {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'receipt-photos-test-'));
     try {
-        const [no_receipt, waiting] = await Promise.all([
+        const [no_receipt, silent, waiting] = await Promise.all([
             folder_parse(path.join(root, 'no-receipt'), NO_RECEIPT_PHOTOS),
+            folder_parse(path.join(root, 'silent'), SILENT_PHOTOS),
             folder_watch(path.join(root, 'waiting'), WAITING_PHOTOS, /retry_in=240/),
         ]);
         no_receipt_check(no_receipt);
+        silent_check(silent);
         waiting_check(waiting);
         console.log('Passed: no photo stopped another');
     }
@@ -47,6 +53,13 @@ function no_receipt_check({output, records_by_name, urls})
     assert.deepEqual(Object.keys(records_by_name), ['20261221_1410_brutarie_18'], output);
     // The shop's address was not opened.
     assert.deepEqual(urls, [`${TAX_SITE}/BAKERY`]);
+}
+
+// Asked three times for the first photo, and not at all for the one behind it.
+function silent_check({output, urls})
+{
+    assert.deepEqual(urls, [`${TAX_SITE}/SILENT`, `${TAX_SITE}/SILENT`, `${TAX_SITE}/SILENT`]);
+    assert.match(output, /reason="MEV fetch failed \(out of reach a moment ago\)"/);
 }
 
 // Each pause is twice the last.

@@ -53,6 +53,10 @@ const wechat_helper = fs_path_join(__dirname, 'qr_wechat.py');
 // buffer at 6000px; past that a variant would be truncated rather than decoded.
 const qr_max_long_side = 6000;
 
+// The tax page answers in well under a second; one that hangs must not hold
+// the photos behind it.
+const MEV_TIMEOUT_MS = 10000;
+
 // Photos to parse again later, by name: the tax page was out of reach, or an
 // error no stage expects. The first pause is retry_cooldown_ms and each next
 // one twice the last, so a photo that never works costs little, and one
@@ -68,6 +72,10 @@ const RETRY_PAUSE_MAX_MS = 6*60*60*1000;
 // rembg and the WeChat scanner are checked at startup; tesseract is resolved
 // in main() — CommonJS has no top-level await.
 let has_tesseract = false;
+
+// Out of reach for one photo, the tax page is out of reach for the next: until
+// then it is not asked, and the photos go on.
+let tax_page_ask_at = 0;
 
 const merchant_aliases = [
     ['47TH PARALLEL', 'nr1'],
@@ -590,14 +598,18 @@ function parse_receipt_lines(lines)
     return out;
 }
 
-async function fetch_with_retry(group_uid, url, opts)
+async function fetch_with_retry(group_uid, url, headers)
 {
+    if (Date.now() < tax_page_ask_at) {
+        throw new Error('out of reach a moment ago');
+    }
     for (let attempt = 1; ; attempt++) {
         try {
-            return await fetch(url, opts);
+            return await fetch(url, {headers, signal: AbortSignal.timeout(MEV_TIMEOUT_MS)});
         }
         catch (error) {
             if (attempt === 3) {
+                tax_page_ask_at = Date.now() + retry_cooldown_ms;
                 throw error;
             }
             log(group_uid, 'mev_fetch_retry', `attempt=${attempt} delay=${format_seconds(attempt*2000)} error=${format_log_value(error.message)}`);
@@ -618,7 +630,7 @@ async function fetch_receipt(group_uid, qr_url)
             date: old_format[4],
         };
     }
-    const resp = await fetch_with_retry(group_uid, qr_url, {headers: {'User-Agent': user_agent, 'Accept-Language': 'ro,en;q=0.7'}});
+    const resp = await fetch_with_retry(group_uid, qr_url, {'User-Agent': user_agent, 'Accept-Language': 'ro,en;q=0.7'});
     out.http_status = resp.status;
     if (resp.ok) {
         const lines = parse_initial_data(await resp.text());
