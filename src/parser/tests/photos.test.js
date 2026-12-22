@@ -24,6 +24,7 @@ const NO_RECEIPT_PHOTOS = [
 ];
 const OCR_PHOTOS = [
     ['1-discount.jpg', 1, '-', 'MARKET EXEMPLU SRL', 'SUBTOTAL 100.00', 'REDUCERE -10.00', 'TOTAL LEI 90.00', 'NUMERAR LEI 90.00', 'REST LEI 0.00', '21-12-2026 13:05'],
+    ['2-dots.jpg', 1, '-', 'KIOSK EXEMPLU SRL', 'TOTAL LEI 45.00', 'NUMERAR LEI 50.00', 'REST LEI 5.00', 'DATA 21.12.2026 ORA 13:05:10'],
 ];
 const SILENT_PHOTOS = [
     ['1-silent.jpg', 1, `${TAX_SITE}/SILENT`, 'follow us'],
@@ -89,7 +90,7 @@ function no_receipt_check({output, records_by_name, urls})
 
 function ocr_check({output, records_by_name})
 {
-    assert.deepEqual(Object.keys(records_by_name), ['20261221_1305_market_90'], output);
+    assert.deepEqual(Object.keys(records_by_name), ['20261221_1305_kiosk_45', '20261221_1305_market_90'], output);
     assert.equal(records_by_name['20261221_1305_market_90'].ocr.total_confirmed, true);
 }
 

@@ -701,12 +701,13 @@ function parse_ocr_text(text)
     function is_plausible_date(d, mo) {
         return (Number(d) >= 1) && (Number(d) <= 31) && (Number(mo) >= 1) && (Number(mo) <= 12);
     }
-    if ((m = text.match(/\b(\d{2})-(\d{2})-(20\d{2})\s+(\d{2}:\d{2}(?::\d{2})?)\b/)) && is_plausible_date(m[1], m[2])) {
+    // 21-12-2026 13:05 on one cash register, DATA 21.12.2026 ORA 13:05:10 on another.
+    if ((m = text.match(/\b(\d{2})[-.](\d{2})[-.](20\d{2})\s+(?:ORA:?\s+)?(\d{2}:\d{2}(?::\d{2})?)\b/i)) && is_plausible_date(m[1], m[2])) {
         out.date = `${m[3]}-${m[2]}-${m[1]}`;
         out.time = m[4];
     }
     else {
-        const dm = text.match(/\b(\d{2})-(\d{2})-(20\d{2})\b/);
+        const dm = text.match(/\b(\d{2})[-.](\d{2})[-.](20\d{2})\b/);
         const tm = text.match(/\b(\d{2}:\d{2}:\d{2})\b/);
         if (dm && tm && is_plausible_date(dm[1], dm[2])) {
             out.date = `${dm[3]}-${dm[2]}-${dm[1]}`;
