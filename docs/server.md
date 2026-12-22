@@ -42,10 +42,11 @@ minutes for loading/downloading; rerun after fixing a reported failure.
 
 A service manager runs the image as is, without `bin/run`:
 
-    docker run -p 8080:8080 -v ~/Documents/receipts:/app/data --userns=keep-id receipt-camera
+    docker run -p 8080:8080 -v ~/Documents/receipts:/app/data -e TZ=Europe/Chisinau --userns=keep-id receipt-camera
 
 With docker, `-u "$(id -u):$(id -g)"` replaces `--userns=keep-id`. The receipts
-folder is the `/app/data` volume and `PORT` is the listening port. The port
+folder is the `/app/data` volume and `PORT` is the listening port. `TZ` is the
+time zone the photos are named in; without it they carry UTC. The port
 opens about 6 s after the start, once the startup checks pass. SIGTERM stops
 it at once. A photo cut off mid-parse is parsed again on the next start, so
 the service can be stopped whenever it is idle. Run one instance per folder:

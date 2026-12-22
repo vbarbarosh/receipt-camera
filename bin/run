@@ -24,6 +24,8 @@ cd $tempdir
 
 PORT=${PORT:-8080}
 REMBG_MODEL=${REMBG_MODEL:-u2net}
+# Photos are named by the clock of whoever runs this; a container's is UTC.
+TZ=${TZ:-`readlink -f /etc/localtime | sed -n 's#.*/zoneinfo/##p'`}
 
 tty=()
 if test -t 0; then
@@ -47,6 +49,7 @@ docker run --rm -i "${tty[@]}" \
     --network host \
     -e PORT=$PORT \
     -e REMBG_MODEL=$REMBG_MODEL \
+    -e TZ=$TZ \
     -v "$receipts_dir:/app/data" \
     "${user[@]}" \
     receipt-camera
