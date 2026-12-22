@@ -1,0 +1,54 @@
+#!/bin/bash
+
+# http://www.gnu.org/software/bash/manual/bash.html#The-Set-Builtin
+# http://redsymbol.net/articles/unofficial-bash-strict-mode
+set -o nounset -o errexit -o pipefail
+
+script=`realpath $0`
+scriptdir=`dirname $script`
+scriptname=`basename $script`
+
+RED="\e[31m" GREEN="\e[32m" RESET="\e[0m"
+
+EXIT_MESSAGE="${RED}bin/self-check failed${RESET}"
+
+# http://redsymbol.net/articles/bash-exit-traps/
+trap 'echo -e "$EXIT_MESSAGE"' EXIT
+cd $scriptdir/..
+
+# Whether what bin/build made is fit to work. bin/build names the image it has
+# just built; without a name the one bin/run starts is checked.
+image=${1:-receipt-camera}
+
+# Each probe runs in its own strict shell; its lines carry its name.
+(
+    set -o nounset -o errexit -o pipefail
+    android=${ANDROID:-$PWD/src/android/toolchain}
+    JAVA_HOME=$android/jdk-25 $android/sdk/build-tools/37.0.0/apksigner verify src/android/receipt-camera.apk
+    wanted=`sed -n 's/.*versionCode="\([0-9]*\)".*/\1/p' src/android/AndroidManifest.xml`
+    built=`cat src/android/apk-version.txt`
+    if test "$built" != "$wanted"; then
+        echo "version $built, but AndroidManifest.xml says $wanted: run bin/build"
+        exit 1
+    fi
+    echo "version $built, signed"
+) 2>&1 | sed 's/^/[apk] /'
+
+(
+    set -o nounset -o errexit -o pipefail
+    wanted=`cat src/android/apk-version.txt`
+    served=`docker run --rm $image cat /app/src/http/public/apk-version.txt`
+    if test "$served" != "$wanted"; then
+        echo "serves the app of version $served, not $wanted: run bin/build"
+        exit 1
+    fi
+    echo "serves the app of version $served"
+) 2>&1 | sed 's/^/[image] /'
+
+# The native scanners decode a QR, and rembg cuts out a picture.
+(
+    set -o nounset -o errexit -o pipefail
+    docker run --rm $image node /app/src/parser/index.js --check-dependencies
+) 2>&1 | sed 's/^/[parser] /'
+
+EXIT_MESSAGE="${GREEN}bin/self-check succeeded${RESET}"

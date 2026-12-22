@@ -7,7 +7,8 @@ One-time: `bin/configure` installs what is missing: the tools the scripts call
 (`curl`, `moreutils`, `unzip` and `zip`; on Debian and Ubuntu, with `sudo`, whose
 password it asks for at the start), the npm dependencies and the apk build
 toolchain (JDK 25 + Android build-tools/platform, ~620 MB in
-`src/android/toolchain/`). Then `bin/build` builds the `receipt-camera` image.
+`src/android/toolchain/`). Then `bin/build` builds the `receipt-camera` image and
+runs `bin/self-check` on it: an image that fails is not started by `bin/run`.
 
 `bin/run` starts the http server and the receipt parser together in the
 current directory, inside the image, on the laptop's own network; Ctrl-C stops

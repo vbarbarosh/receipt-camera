@@ -25,7 +25,8 @@ cd $scriptdir/..
 # the same sources (see Dockerfile), so it always serves the current app; the
 # local build keeps src/android/receipt-camera.apk current for copying into
 # src/http/public/ (see docs/android.md). The image is tagged receipt-camera and
-# receipt-camera:apk-<versionCode>.
+# receipt-camera:apk-<versionCode>, once it has passed bin/self-check: until
+# then bin/run starts the one before it.
 #
 # One shared clock for the whole run: the single ts opens "[MM:SS" and each
 # line's own "component]" label closes it. Separator lines carry a bare "]";
@@ -33,7 +34,12 @@ cd $scriptdir/..
 {
     src/android/bin/build 2>&1 | sed -u 's/^/android] /'
     echo ']'
-    docker build -t receipt-camera -t receipt-camera:apk-`cat src/android/apk-version.txt` . 2>&1 | sed -u 's/^/docker] /'
+    docker build -t receipt-camera:unchecked . 2>&1 | sed -u 's/^/docker] /'
+    echo ']'
+    bin/self-check receipt-camera:unchecked 2>&1 | sed -u 's/^/self-check] /'
+    docker tag receipt-camera:unchecked receipt-camera
+    docker tag receipt-camera:unchecked receipt-camera:apk-`cat src/android/apk-version.txt`
+    docker rmi receipt-camera:unchecked >/dev/null
 } | ts -s '[%M:%S' | sed 's/^\(\[[0-9][0-9]:[0-9][0-9]\) ]$/\1]/'
 
 EXIT_MESSAGE="${GREEN}bin/build succeeded${RESET}"
