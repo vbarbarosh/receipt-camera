@@ -52,3 +52,11 @@ it at once. A photo cut off mid-parse is parsed again on the next start, so
 the service can be stopped whenever it is idle. Run one instance per folder:
 two parsers on one folder race on `.receipts_state.json`. Behind `-p`, the
 startup log prints the container's address, not the one the phone opens.
+
+## Tests
+
+`bin/test` runs every suite: the server's, the page's and the parser's in the
+image `bin/build` makes, the app's with the toolchain `bin/configure` installs.
+A push to GitHub runs the same three scripts on a fresh machine
+(`.github/workflows/tests.yml`), and a red cross at the commit says that one of
+them failed.

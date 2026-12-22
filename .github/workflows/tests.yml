@@ -1,0 +1,28 @@
+# Every push runs what a person runs by hand: the image is built from the
+# sources, and bin/test runs every suite.
+name: tests
+
+on: push
+
+permissions:
+  contents: read
+
+# A newer push of the same branch makes the older run pointless.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      # The scripts stamp their lines with ts; the machine has the other tools.
+      - run: sudo apt-get update && sudo apt-get install -y moreutils
+      - run: bin/configure
+      - run: bin/build
+      - run: bin/test
