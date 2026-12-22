@@ -1,6 +1,6 @@
-// Loaded into the parser with --require by photos.test.js: its clock runs 200
-// times as fast, so that a pause of a minute takes a third of a second.
-const SPEED = 200;
+// Loaded into the parser with --require by photos.test.js: its clock runs 2000
+// times as fast, so that a night of pauses takes fifteen seconds.
+const SPEED = 2000;
 
 const date_now = Date.now;
 const set_timeout = globalThis.setTimeout;

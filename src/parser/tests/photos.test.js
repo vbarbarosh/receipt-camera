@@ -26,6 +26,9 @@ const OCR_PHOTOS = [
     ['1-discount.jpg', 1, '-', 'MARKET EXEMPLU SRL', 'SUBTOTAL 100.00', 'REDUCERE -10.00', 'TOTAL LEI 90.00', 'NUMERAR LEI 90.00', 'REST LEI 0.00', '21-12-2026 13:05'],
     ['2-dots.jpg', 1, '-', 'KIOSK EXEMPLU SRL', 'TOTAL LEI 45.00', 'NUMERAR LEI 50.00', 'REST LEI 5.00', 'DATA 21.12.2026 ORA 13:05:10'],
 ];
+const GUESSED_PHOTOS = [
+    ['1-kiosk.jpg', 1, `${TAX_SITE}/KIOSK`, 'KIOSK EXEMPLU SRL', 'TOTAL LEI 45.00', 'NUMERAR LEI 50.00', 'REST LEI 5.00', '21-12-2026 13:05'],
+];
 const SILENT_PHOTOS = [
     ['1-silent.jpg', 1, `${TAX_SITE}/SILENT`, 'follow us'],
     ['2-behind-it.jpg', 1, `${TAX_SITE}/BAKERY`, 'follow us'],
@@ -40,17 +43,21 @@ async function main()
 {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'receipt-photos-test-'));
     try {
-        const [one_name, no_receipt, ocr, silent, waiting] = await Promise.all([
+        const [one_name, no_receipt, ocr, guessed, silent, unknown, waiting] = await Promise.all([
             folder_parse(path.join(root, 'one-name'), ONE_NAME_PHOTOS),
             folder_parse(path.join(root, 'no-receipt'), NO_RECEIPT_PHOTOS),
             folder_parse(path.join(root, 'ocr'), OCR_PHOTOS),
+            folder_parse_twice(path.join(root, 'guessed'), GUESSED_PHOTOS),
             folder_parse(path.join(root, 'silent'), SILENT_PHOTOS),
-            folder_watch(path.join(root, 'waiting'), WAITING_PHOTOS, /retry_in=240/),
+            folder_ask_twice(path.join(root, 'unknown')),
+            folder_watch(path.join(root, 'waiting'), WAITING_PHOTOS, /retry_in=21600/),
         ]);
         one_name_check(one_name);
         no_receipt_check(no_receipt);
         ocr_check(ocr);
+        guessed_check(guessed);
         silent_check(silent);
+        unknown_check(unknown);
         waiting_check(waiting);
         console.log('Passed: every record right, and no photo stopped another');
     }
@@ -94,6 +101,18 @@ function ocr_check({output, records_by_name})
     assert.equal(records_by_name['20261221_1305_market_90'].ocr.total_confirmed, true);
 }
 
+// While the tax site was down OCR made a record, with the link it had not
+// followed; once the site answered, its facts took the guess's place.
+function guessed_check({guess, output, records_by_name})
+{
+    assert.deepEqual(Object.keys(guess.records_by_name), ['20261221_1305_kiosk_45'], guess.output);
+    assert.equal(guess.records_by_name['20261221_1305_kiosk_45'].source, 'ocr');
+    assert.equal(guess.records_by_name['20261221_1305_kiosk_45'].qr_url, `${TAX_SITE}/KIOSK`);
+    assert.deepEqual(Object.keys(records_by_name), ['20261221_1305_chiosc_45'], output);
+    assert.equal(records_by_name['20261221_1305_chiosc_45'].mev.total, 45.2);
+    assert.match(output, /\[guess_replaced\] was=20261221_1305_kiosk_45\.jpg target=20261221_1305_chiosc_45\.jpg/);
+}
+
 // Asked three times for the first photo, and not at all for the one behind it.
 function silent_check({output, urls})
 {
@@ -101,18 +120,62 @@ function silent_check({output, urls})
     assert.match(output, /reason="MEV fetch failed \(out of reach a moment ago\)"/);
 }
 
-// Each pause is twice the last.
-function waiting_check({output})
+// The tax site out of order ends nothing, however long it lasts; its own word
+// that it has no such receipt does, a week after the first.
+function unknown_check({outage, last})
 {
-    assert.deepEqual(output.match(/retry_in=\d+/g), ['retry_in=60', 'retry_in=120', 'retry_in=240'], output);
+    assert.equal(outage.status, 'waiting');
+    assert.equal(outage.qr_url, `${TAX_SITE}/UNKNOWN`);
+    assert.equal(last.status, 'failed');
+    assert.equal(last.qr_url, undefined);
+}
+
+// Parsed once; then only its link is asked, each pause twice the last, and
+// the site's first word that it has no such receipt is remembered.
+function waiting_check({output, state})
+{
+    assert.equal(typeof state['1-not-on-the-tax-site.jpg'].no_receipt_since, 'number');
+    const pauses = [60, 120, 240, 480, 960, 1920, 3840, 7680, 15360, 21600].map(v => `retry_in=${v}`);
+    assert.deepEqual(output.match(/retry_in=\d+/g), pauses, output);
+    assert.equal(output.match(/\[photo_begin\]/g).length, 1, output);
 }
 
 async function folder_parse(dir, photos)
 {
     folder_fill(dir, photos);
+    return folder_result(dir);
+}
+
+// Once with the tax site out of order, and again with it back.
+async function folder_parse_twice(dir, photos)
+{
+    folder_fill(dir, photos);
+    const guess = await folder_result(dir, {TAX_SITE_DOWN: '1'});
+    return {guess, ...await folder_result(dir)};
+}
+
+// A photo parsed long ago, of which the site said eight days ago that it has no
+// such receipt: what is remembered of it once the site was asked while out of
+// order, and again with it back.
+async function folder_ask_twice(dir)
+{
+    const name = '1-unknown.jpg';
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, name), 'not opened again');
+    const {size, mtimeMs} = fs.statSync(path.join(dir, name));
+    const known = {size, mtime: mtimeMs, status: 'waiting', qr_url: `${TAX_SITE}/UNKNOWN`, no_receipt_since: Date.now() - 8*24*60*60*1000};
+    fs.writeFileSync(path.join(dir, '.receipts_state.json'), JSON.stringify({[name]: known}));
+    await folder_result(dir, {TAX_SITE_DOWN: '1'});
+    const outage = state_read(dir)[name];
+    await folder_result(dir);
+    return {outage, last: state_read(dir)[name]};
+}
+
+async function folder_result(dir, env = {})
+{
     const tax_site_log = `${dir}.tax-site.log`;
     fs.writeFileSync(tax_site_log, '');
-    const {code, output} = await parser_run(dir, tax_site_log);
+    const {code, output} = await parser_run(dir, {...env, TAX_SITE_LOG: tax_site_log});
     assert.equal(code, 0, output);
     const records_by_name = {};
     for (const name of fs.readdirSync(dir).sort()) {
@@ -138,8 +201,13 @@ function folder_watch(dir, photos, expected)
             }
         });
         child.stderr.on('data', v => output += v);
-        child.on('close', () => resolve({output}));
+        child.on('close', () => resolve({output, state: state_read(dir)}));
     });
+}
+
+function state_read(dir)
+{
+    return JSON.parse(fs.readFileSync(path.join(dir, '.receipts_state.json'), 'utf8'));
 }
 
 function folder_fill(dir, photos)
@@ -160,11 +228,11 @@ function photo_draw(file, scale, url, lines)
 
 // The photo 1-moved-away.jpg is moved out of the folder while its QR is being
 // looked for.
-function parser_run(dir, tax_site_log)
+function parser_run(dir, env)
 {
     return new Promise(function (resolve) {
         const args = ['--require', path.join(__dirname, 'tax_site.js'), PARSER_ENTRY, dir];
-        const child = spawn(process.execPath, args, {env: {...process.env, TAX_SITE_LOG: tax_site_log}});
+        const child = spawn(process.execPath, args, {env: {...process.env, ...env}});
         const moving_file = path.join(dir, '1-moved-away.jpg');
         let output = '';
         child.stdout.on('data', output_append);

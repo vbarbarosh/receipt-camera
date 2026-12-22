@@ -6,8 +6,9 @@
 // fetches the receipt from sift-mev.sfs.md and saves
 // YYYYMMDD_HHMM_merchant_total.jpg + .json. When the QR or the MEV page is
 // unavailable it falls back to OCR (tesseract.js) on the cleaned image; the
-// sidecar records source "mev" or "ocr" and upgrades to mev when a later
-// photo of the same receipt decodes. Originals are never modified.
+// sidecar records source "mev" or "ocr" and upgrades to mev when the page
+// answers later, or a later photo of the same receipt decodes. Originals are
+// never modified.
 // A re-shoot of an already-processed receipt overwrites the cleaned copy
 // only when it yields more pixels. Progress is logged as [group_uid][sender]
 // lines, one group per photo.
@@ -63,6 +64,8 @@ const MEV_TIMEOUT_MS = 10000;
 // caught by an outage still gets in.
 const retry_by_name = new Map();
 const RETRY_PAUSE_MAX_MS = 6*60*60*1000;
+// How long the tax page is asked for a receipt that it says it does not have.
+const TAX_PAGE_WAIT_MAX_MS = 7*24*60*60*1000;
 
 // Preferred engines, each with a built-in fallback: rembg for receipt
 // detection (chroma mask otherwise), native tesseract for OCR (tesseract.js
@@ -121,6 +124,9 @@ async function main()
             if (known.status === 'failed') {
                 // Retried only if the file changes.
                 log(root_uid, 'inventory_failed', `name=${name} reason=${format_log_value(known.reason)}`);
+            }
+            else if (known.status === 'waiting') {
+                log(root_uid, 'inventory_waiting', `name=${name} url=${format_log_value(known.qr_url)}`);
             }
             else if (await fs_exists(fs_path_join(dir, known.target))) {
                 log(root_uid, 'inventory_done', `name=${name} target=${format_log_value(known.target)}`);
@@ -598,17 +604,23 @@ function parse_receipt_lines(lines)
     return out;
 }
 
-async function fetch_with_retry(group_uid, url, headers)
+// An answer of 500 and up is the site's own trouble, and 403 or 429 turns the
+// asker away: no answer yet.
+async function fetch_with_retry(group_uid, url, headers, attempts)
 {
     if (Date.now() < tax_page_ask_at) {
         throw new Error('out of reach a moment ago');
     }
     for (let attempt = 1; ; attempt++) {
         try {
-            return await fetch(url, {headers, signal: AbortSignal.timeout(MEV_TIMEOUT_MS)});
+            const response = await fetch(url, {headers, signal: AbortSignal.timeout(MEV_TIMEOUT_MS)});
+            if ((response.status >= 500) || (response.status === 403) || (response.status === 429)) {
+                throw new Error(`http ${response.status}`);
+            }
+            return response;
         }
         catch (error) {
-            if (attempt === 3) {
+            if (attempt === attempts) {
                 tax_page_ask_at = Date.now() + retry_cooldown_ms;
                 throw error;
             }
@@ -618,7 +630,7 @@ async function fetch_with_retry(group_uid, url, headers)
     }
 }
 
-async function fetch_receipt(group_uid, qr_url)
+async function fetch_receipt(group_uid, qr_url, attempts = 3)
 {
     const out = {qr_url};
     const old_format = qr_url.match(/\/receipt\/([A-Z]\d+)\/(\d+[.,]\d{2})\/(\d+)\/(\d{4}-\d{2}-\d{2})$/);
@@ -630,7 +642,7 @@ async function fetch_receipt(group_uid, qr_url)
             date: old_format[4],
         };
     }
-    const resp = await fetch_with_retry(group_uid, qr_url, {'User-Agent': user_agent, 'Accept-Language': 'ro,en;q=0.7'});
+    const resp = await fetch_with_retry(group_uid, qr_url, {'User-Agent': user_agent, 'Accept-Language': 'ro,en;q=0.7'}, attempts);
     out.http_status = resp.status;
     if (resp.ok) {
         const lines = parse_initial_data(await resp.text());
@@ -814,6 +826,19 @@ async function sidecar_read(dir, base)
     }
 }
 
+// What the tax page says is the record; what OCR read is a guess, better with
+// the link that can still settle it.
+function record_rank(record)
+{
+    if (record === null) {
+        return 0;
+    }
+    if (record.source === 'ocr') {
+        return record.qr_url ? 2 : 1;
+    }
+    return 3;
+}
+
 // ---- per-file processing ----
 
 async function image_area_of(file)
@@ -823,7 +848,8 @@ async function image_area_of(file)
 }
 
 // One group per photo: photo_begin, the stages, then photo_end_ok (done,
-// duplicate) or photo_end_error (failed, or tried again after a pause).
+// duplicate) or photo_end_error (failed, waiting for the tax page, or tried
+// again after a pause).
 async function photo_process(root_uid, dir, cand)
 {
     const group_uid = log_group_spawn(root_uid);
@@ -840,12 +866,20 @@ async function photo_process(root_uid, dir, cand)
         log(group_uid, 'photo_stage_error', `error=${format_log_value(error.message.trim().split('\n').slice(0, 2).join(' '))}`);
     }
     const elapsed = format_seconds(performance.now() - start);
-    if ((out !== null) && (out.status !== 'failed')) {
-        log(group_uid, 'photo_end_ok', `${elapsed} status=${out.status} target=${format_log_value(out.target)}`);
+    if (out === null) {
+        log(group_uid, 'photo_end_error', `${elapsed} retry_in=${format_seconds(photo_retry_later(cand))}`);
         return out;
     }
-    const outcome = (out === null) ? `retry_in=${format_seconds(photo_retry_later(cand))}` : `status=failed reason=${format_log_value(out.reason)}`;
-    log(group_uid, 'photo_end_error', `${elapsed} ${outcome}`);
+    if (out.status === 'failed') {
+        log(group_uid, 'photo_end_error', `${elapsed} status=failed reason=${format_log_value(out.reason)}`);
+        return out;
+    }
+    if (out.status === 'waiting') {
+        log(group_uid, 'photo_end_error', `${elapsed} status=waiting retry_in=${format_seconds(photo_retry_later(cand))}`);
+        return out;
+    }
+    const later = (out.qr_url === undefined) ? '' : ` tax_page_in=${format_seconds(photo_retry_later(cand))}`;
+    log(group_uid, 'photo_end_ok', `${elapsed} status=${out.status} target=${format_log_value(out.target)}${later}`);
     return out;
 }
 
@@ -858,6 +892,53 @@ function photo_retry_later(cand)
     const pause_ms = Math.min(retry_cooldown_ms*2**(tries - 1), RETRY_PAUSE_MAX_MS);
     retry_by_name.set(cand.name, {tries, at: Date.now() + pause_ms, size: cand.size, mtime: cand.mtime});
     return pause_ms;
+}
+
+// A photo whose QR was read while the tax page was out of reach, or had no
+// such receipt yet, waits with its link; when the page has it, the photo is
+// parsed again. Only the page itself ends the waiting, a week after it first
+// said that it has no such receipt; while it is out of reach the link is kept.
+async function tax_page_has_receipt(root_uid, cand, known)
+{
+    const name = format_log_value(cand.name);
+    let reason = 'no receipt';
+    try {
+        const {mev} = await fetch_receipt(root_uid, known.qr_url, 1);
+        if (mev !== undefined) {
+            return true;
+        }
+        if (known.no_receipt_since === undefined) {
+            known.no_receipt_since = Date.now();
+        }
+        if ((Date.now() - known.no_receipt_since) > TAX_PAGE_WAIT_MAX_MS) {
+            delete known.qr_url;
+            delete known.no_receipt_since;
+            if (known.status === 'waiting') {
+                known.status = 'failed';
+                known.reason = 'ocr failed, and the tax page has no such receipt';
+            }
+            log(root_uid, 'tax_page_given_up', `name=${name}`);
+            return false;
+        }
+    }
+    catch (error) {
+        reason = error.message;
+    }
+    log(root_uid, 'tax_page_asked', `name=${name} error=${format_log_value(reason)} retry_in=${format_seconds(photo_retry_later(cand))}`);
+    return false;
+}
+
+// The record OCR had made of this photo, under the name it had read.
+async function guess_remove(root_uid, dir, known, target)
+{
+    const base = known.target.replace(/\.jpg$/, '');
+    const guess = await sidecar_read(dir, base);
+    if ((known.target === target) || (guess === null) || (guess.source !== 'ocr') || (guess.qr_url !== known.qr_url)) {
+        return;
+    }
+    await fs_rmf(fs_path_join(dir, known.target));
+    await fs_rmf(fs_path_join(dir, `${base}.json`));
+    log(root_uid, 'guess_replaced', `was=${format_log_value(known.target)} target=${format_log_value(target)}`);
 }
 
 async function photo_process_stages(group_uid, dir, name)
@@ -877,7 +958,6 @@ async function photo_process_stages(group_uid, dir, name)
     log(group_uid, 'receipt_straightened', `size=${size.w}x${size.h}`);
 
     let receipt = null;
-    let transient = false;
     const decoded = await log_stage(group_uid, 'qr_decode', '', () => decode_qr([tmp, file]));
     if (decoded === null) {
         // No QR to orient by: a landscape result must be sideways; portrait may
@@ -899,19 +979,16 @@ async function photo_process_stages(group_uid, dir, name)
             }
             else {
                 receipt = await ocr_receipt(group_uid, tmp, `MEV page had no receipt data (http ${fetched.http_status})`, [0]);
-                transient = true;
             }
         }
         catch (error) {
             receipt = await ocr_receipt(group_uid, tmp, `MEV fetch failed (${error.message})`, [0]);
-            transient = true;
         }
     }
     if (receipt === null) {
         await fs_rmf(tmp);
-        if (transient) {
-            // MEV unreachable and OCR incomplete: tried again later.
-            return null;
+        if (decoded !== null) {
+            return {status: 'waiting', qr_url: decoded.url};
         }
         log(group_uid, 'photo_unreadable', 'hint="re-shoot closer/sharper"');
         return {status: 'failed', reason: 'qr/mev/ocr all failed'};
@@ -935,9 +1012,18 @@ async function photo_process_stages(group_uid, dir, name)
         return {status: 'failed', reason: 'incomplete data'};
     }
 
+    // OCR's record keeps the link, and waits for the page behind it.
+    let waiting = {};
+    if ((receipt.source === 'ocr') && (decoded !== null)) {
+        receipt.qr_url = decoded.url;
+        waiting = {qr_url: decoded.url};
+    }
+
     const base = await receipt_base_find(dir, facts_base, receipt.qr_url);
     const known = await sidecar_read(dir, base);
-    const old_source = (known === null) ? null : (known.source || 'mev');
+    if (record_rank(known) === 3) {
+        waiting = {};
+    }
     receipt.image = `${base}.jpg`;
     const jpg = fs_path_join(dir, `${base}.jpg`);
     const json_file = fs_path_join(dir, `${base}.json`);
@@ -947,21 +1033,21 @@ async function photo_process_stages(group_uid, dir, name)
         if (new_area <= old_area) {
             await fs_rmf(tmp);
             log(group_uid, 'photo_duplicate_kept', `target=${format_log_value(`${base}.jpg`)} old_area=${old_area} new_area=${new_area}`);
-            if ((old_source === null) || ((old_source === 'ocr') && (receipt.source === 'mev'))) {
+            if (record_rank(receipt) > record_rank(known)) {
                 await fs_write_json(json_file, receipt);
-                log(group_uid, 'sidecar_written', `target=${format_log_value(`${base}.json`)} was=${(old_source === null) ? 'missing' : 'ocr'}`);
+                log(group_uid, 'sidecar_written', `target=${format_log_value(`${base}.json`)} was=${(known === null) ? 'missing' : 'ocr'}`);
             }
-            return {status: 'duplicate', target: `${base}.jpg`};
+            return {status: 'duplicate', target: `${base}.jpg`, ...waiting};
         }
         log(group_uid, 'photo_duplicate_replaced', `target=${format_log_value(`${base}.jpg`)} old_area=${old_area} new_area=${new_area}`);
     }
 
     await fs_rename(tmp, jpg);
     // A sharper photo read by OCR gives a better picture, not a better record.
-    if ((old_source !== 'mev') || (receipt.source === 'mev')) {
+    if (record_rank(receipt) >= record_rank(known)) {
         await fs_write_json(json_file, receipt);
     }
-    return {status: 'done', target: `${base}.jpg`, area: new_area};
+    return {status: 'done', target: `${base}.jpg`, area: new_area, ...waiting};
 }
 
 // ---- directory scanning / watching ----
@@ -1022,18 +1108,32 @@ async function scan(root_uid, dir, state, settling)
 {
     let processed = 0;
     for (const cand of await list_candidates(dir)) {
-        const known = state[cand.name];
-        if (known && (known.size === cand.size) && (known.mtime === cand.mtime)) {
+        let known = state[cand.name];
+        if (!known || (known.size !== cand.size) || (known.mtime !== cand.mtime)) {
+            known = null;
+        }
+        if ((known !== null) && (known.status !== 'failed') && (known.status !== 'waiting') && !(await fs_exists(fs_path_join(dir, known.target)))) {
             // Self-heal: a deleted output means the work needs redoing.
-            if ((known.status === 'failed') || (await fs_exists(fs_path_join(dir, known.target)))) {
-                continue;
-            }
             log(root_uid, 'scan_output_missing', `name=${format_log_value(cand.name)} target=${format_log_value(known.target)}`);
             delete state[cand.name];
+            known = null;
+        }
+        if ((known !== null) && (known.qr_url === undefined)) {
+            continue;
         }
         const retry = retry_by_name.get(cand.name);
         if ((retry !== undefined) && (retry.at > Date.now()) && (retry.size === cand.size) && (retry.mtime === cand.mtime)) {
             continue;
+        }
+
+        if (known !== null) {
+            const has_receipt = await tax_page_has_receipt(root_uid, cand, known);
+            await save_state(root_uid, dir, state);
+            if (!has_receipt) {
+                continue;
+            }
+            // Parsed again at once: it has not changed since the last time.
+            settling.set(cand.name, cand);
         }
 
         // Only touch a file once its size/mtime survived one full poll interval —
@@ -1050,6 +1150,9 @@ async function scan(root_uid, dir, state, settling)
 
         const result = await photo_process(root_uid, dir, cand);
         if (result !== null) {
+            if ((known !== null) && (known.target !== undefined) && (result.target !== undefined)) {
+                await guess_remove(root_uid, dir, known, result.target);
+            }
             state[cand.name] = {size: cand.size, mtime: cand.mtime, ...result};
             await save_state(root_uid, dir, state);
         }
