@@ -8,10 +8,13 @@ const fs_path_extname = require('@vbarbarosh/node-helpers/src/fs_path_extname');
 const fs_path_join = require('@vbarbarosh/node-helpers/src/fs_path_join');
 const fs_path_resolve = require('@vbarbarosh/node-helpers/src/fs_path_resolve');
 const fs_read_buffer = require('@vbarbarosh/node-helpers/src/fs_read_buffer');
+const fs_rename = require('@vbarbarosh/node-helpers/src/fs_rename');
 const fs_rmf = require('@vbarbarosh/node-helpers/src/fs_rmf');
+const fs_size_enoent = require('@vbarbarosh/node-helpers/src/fs_size_enoent');
 const fs_stat = require('@vbarbarosh/node-helpers/src/fs_stat');
 const fs_write = require('@vbarbarosh/node-helpers/src/fs_write');
 const http = require('http');
+const ignore = require('@vbarbarosh/node-helpers/src/ignore');
 const log = require('../helpers/log');
 const log_group_spawn = require('../helpers/log_group_spawn');
 const os = require('os');
@@ -21,6 +24,11 @@ const public_dir = fs_path_join(__dirname, 'public');
 const receipts_dir = (process.argv[2] === undefined) ? process.cwd() : fs_path_resolve(process.argv[2]);
 const port = Number(process.env.PORT ?? 8080);
 const max_upload_bytes = 30*1024*1024;
+// A phone's report is one log line; the longest, an exception, is about 1 kB.
+const MAX_REPORT_BYTES = 16*1024;
+// A phone.log of this size moves aside to phone.1.log, over the one there, so
+// that the two are all the reports ever take.
+const MAX_PHONE_LOG_BYTES = 5*1024*1024;
 
 const mime_by_ext = {
     '.apk': 'application/vnd.android.package-archive',
@@ -41,6 +49,7 @@ const ext_by_mime = {
 };
 
 let group_uid = null;
+let phone_log_turn = Promise.resolve();
 
 cli(main);
 
@@ -93,9 +102,11 @@ function request_fail(req, res, error)
         return;
     }
     const message = is_refusal ? error.message : `Failed • ${request_uid}`;
-    res.writeHead(is_refusal ? error.status : 500, {'connection': 'close', 'content-type': 'application/json'});
-    // What is left of a refused body is not read.
-    res.end(JSON.stringify({message, request_uid}), () => req.destroy());
+    res.writeHead(is_refusal ? error.status : 500, {'content-type': 'application/json'});
+    res.end(JSON.stringify({message, request_uid}));
+    // What is left of a refused body is read and dropped: a connection closed
+    // while the phone still sends can take the answer with it.
+    req.resume();
 }
 
 // The whole body, refused as soon as it passes the limit. The request stays
@@ -134,10 +145,10 @@ async function upload_post(req, res)
 // A phone event, echoed to the console and appended to phone.log.
 async function client_log_post(req, res)
 {
-    const body = await request_body_read(req, max_upload_bytes);
+    const body = await request_body_read(req, MAX_REPORT_BYTES);
     const details = format_phone_report(body.toString());
     log(group_uid, 'phone_report', details);
-    await fs_append_utf8(fs_path_join(receipts_dir, 'phone.log'), `[${new Date().toISOString()}][${group_uid}][phone_report] ${details}\n`);
+    await phone_log_append(`[${new Date().toISOString()}][${group_uid}][phone_report] ${details}\n`);
     res.writeHead(204);
     res.end();
 }
@@ -183,6 +194,23 @@ function format_phone_report(body)
         return `invalid=${format_log_value(body.slice(0, 200))}`;
     }
     return `version=${format_log_value(report.version)} event=${format_log_value(report.event)} detail=${format_log_value(report.detail)}`;
+}
+
+// One report at a time: two that both find the file full would both move it.
+function phone_log_append(line)
+{
+    const out = phone_log_turn.then(() => phone_log_write(line));
+    phone_log_turn = out.catch(ignore);
+    return out;
+}
+
+async function phone_log_write(line)
+{
+    const file_path = fs_path_join(receipts_dir, 'phone.log');
+    if (await fs_size_enoent(file_path) >= MAX_PHONE_LOG_BYTES) {
+        await fs_rename(file_path, fs_path_join(receipts_dir, 'phone.1.log'));
+    }
+    await fs_append_utf8(file_path, line);
 }
 
 // The write itself claims the name: "wx" fails when the file is there, so

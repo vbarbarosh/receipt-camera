@@ -14,6 +14,7 @@ let base_url = null;
 let output = '';
 
 const HTTP_ENTRY = path.resolve(__dirname, '../index.js');
+const PHONE_LOG_BYTES = 5*1024*1024;
 
 cli(main);
 
@@ -32,6 +33,7 @@ async function main()
         await photos_at_once_check(receipts_dir);
         await odd_paths_check();
         await reports_check(receipts_dir);
+        await full_phone_log_check(receipts_dir);
         await refusals_check(receipts_dir);
         await hang_up_check(port, receipts_dir);
         await lost_folder_check(receipts_dir);
@@ -78,6 +80,23 @@ async function reports_check(receipts_dir)
     assert.equal(lines.length, 6, lines.join('\n'));
     assert.match(lines[0], /\[phone_report\] invalid=null$/);
     assert.match(lines[5], /\[phone_report\] version=1 event=seen detail="a\\nb"$/);
+
+    // Each is told so, though the server stops listening long before its end.
+    const size = fs.statSync(phone_log).size;
+    for (let i = 0; i < 20; ++i) {
+        assert.equal((await report_send(JSON.stringify({event: 'A'.repeat(20*1024*1024)}))).status, 413);
+    }
+    assert.equal(fs.statSync(phone_log).size, size);
+}
+
+// A full phone.log moves aside once, though ten reports find it full.
+async function full_phone_log_check(receipts_dir)
+{
+    const phone_log = path.join(receipts_dir, 'phone.log');
+    fs.writeFileSync(phone_log, Buffer.alloc(PHONE_LOG_BYTES, 'x'));
+    await Promise.all(Array.from({length: 10}, () => report_send('{"event": "seen"}')));
+    assert.equal(fs.statSync(path.join(receipts_dir, 'phone.1.log')).size, PHONE_LOG_BYTES);
+    assert.equal(fs.readFileSync(phone_log, 'utf8').trim().split('\n').length, 10);
 }
 
 async function refusals_check(receipts_dir)
