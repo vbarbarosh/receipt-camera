@@ -16,6 +16,9 @@ const NO_RECEIPT_PHOTOS = [
     ['2-shop-code.jpg', 1, 'https://shop.example/menu', 'follow us'],
     ['3-bakery.jpg', 1, `${TAX_SITE}/BAKERY`, 'BRUTARIE'],
 ];
+const WAITING_PHOTOS = [
+    ['1-not-on-the-tax-site.jpg', 1, `${TAX_SITE}/UNKNOWN`, 'follow us'],
+];
 
 cli(main);
 
@@ -23,10 +26,12 @@ async function main()
 {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'receipt-photos-test-'));
     try {
-        const [no_receipt] = await Promise.all([
+        const [no_receipt, waiting] = await Promise.all([
             folder_parse(path.join(root, 'no-receipt'), NO_RECEIPT_PHOTOS),
+            folder_watch(path.join(root, 'waiting'), WAITING_PHOTOS, /retry_in=240/),
         ]);
         no_receipt_check(no_receipt);
+        waiting_check(waiting);
         console.log('Passed: no photo stopped another');
     }
     finally {
@@ -44,12 +49,15 @@ function no_receipt_check({output, records_by_name, urls})
     assert.deepEqual(urls, [`${TAX_SITE}/BAKERY`]);
 }
 
+// Each pause is twice the last.
+function waiting_check({output})
+{
+    assert.deepEqual(output.match(/retry_in=\d+/g), ['retry_in=60', 'retry_in=120', 'retry_in=240'], output);
+}
+
 async function folder_parse(dir, photos)
 {
-    fs.mkdirSync(dir);
-    for (const [name, scale, url, ...lines] of photos) {
-        photo_draw(path.join(dir, name), scale, url, lines);
-    }
+    folder_fill(dir, photos);
     const tax_site_log = `${dir}.tax-site.log`;
     const {code, output} = await parser_run(dir, tax_site_log);
     assert.equal(code, 0, output);
@@ -60,6 +68,33 @@ async function folder_parse(dir, photos)
         }
     }
     return {output, records_by_name, urls: fs.readFileSync(tax_site_log, 'utf8').trim().split('\n')};
+}
+
+// Watched as the service does it, by a fast clock, until the line expected.
+function folder_watch(dir, photos, expected)
+{
+    folder_fill(dir, photos);
+    return new Promise(function (resolve) {
+        const args = ['--require', path.join(__dirname, 'tax_site.js'), '--require', path.join(__dirname, 'fast_clock.js'), PARSER_ENTRY, dir, '--watch'];
+        const child = spawn(process.execPath, args, {env: {...process.env, TAX_SITE_LOG: `${dir}.tax-site.log`}});
+        let output = '';
+        child.stdout.on('data', function (data) {
+            output += data;
+            if (expected.test(output)) {
+                child.kill();
+            }
+        });
+        child.stderr.on('data', v => output += v);
+        child.on('close', () => resolve({output}));
+    });
+}
+
+function folder_fill(dir, photos)
+{
+    fs.mkdirSync(dir);
+    for (const [name, scale, url, ...lines] of photos) {
+        photo_draw(path.join(dir, name), scale, url, lines);
+    }
 }
 
 function photo_draw(file, scale, url, lines)

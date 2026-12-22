@@ -53,9 +53,12 @@ const wechat_helper = fs_path_join(__dirname, 'qr_wechat.py');
 // buffer at 6000px; past that a variant would be truncated rather than decoded.
 const qr_max_long_side = 6000;
 
-// Files whose processing hit a transient error (network) or one no stage
-// expects, name -> retry-at ms.
-const retry_cooldown = new Map();
+// Photos to parse again later, by name: the tax page was out of reach, or an
+// error no stage expects. The first pause is retry_cooldown_ms and each next
+// one twice the last, so a photo that never works costs little, and one
+// caught by an outage still gets in.
+const retry_by_name = new Map();
+const RETRY_PAUSE_MAX_MS = 6*60*60*1000;
 
 // Preferred engines, each with a built-in fallback: rembg for receipt
 // detection (chroma mask otherwise), native tesseract for OCR (tesseract.js
@@ -779,21 +782,20 @@ async function image_area_of(file)
 }
 
 // One group per photo: photo_begin, the stages, then photo_end_ok (done,
-// duplicate) or photo_end_error (failed, or retried after the cooldown).
-async function photo_process(root_uid, dir, name)
+// duplicate) or photo_end_error (failed, or tried again after a pause).
+async function photo_process(root_uid, dir, cand)
 {
     const group_uid = log_group_spawn(root_uid);
     const start = performance.now();
-    log(group_uid, 'photo_begin', `name=${format_log_value(name)}`);
+    log(group_uid, 'photo_begin', `name=${format_log_value(cand.name)}`);
 
     let out = null;
     try {
-        out = await photo_process_stages(group_uid, dir, name);
+        out = await photo_process_stages(group_uid, dir, cand.name);
     }
     catch (error) {
         // No stage expects it, a photo moved away for one. It ends this photo;
         // the photos after it are still parsed.
-        retry_cooldown.set(name, Date.now() + retry_cooldown_ms);
         log(group_uid, 'photo_stage_error', `error=${format_log_value(error.message.trim().split('\n').slice(0, 2).join(' '))}`);
     }
     const elapsed = format_seconds(performance.now() - start);
@@ -801,9 +803,20 @@ async function photo_process(root_uid, dir, name)
         log(group_uid, 'photo_end_ok', `${elapsed} status=${out.status} target=${format_log_value(out.target)}`);
         return out;
     }
-    const outcome = (out === null) ? `retry_in=${format_seconds(retry_cooldown_ms)}` : `status=failed reason=${format_log_value(out.reason)}`;
+    const outcome = (out === null) ? `retry_in=${format_seconds(photo_retry_later(cand))}` : `status=failed reason=${format_log_value(out.reason)}`;
     log(group_uid, 'photo_end_error', `${elapsed} ${outcome}`);
     return out;
+}
+
+// Returns the pause before the next try. The size and the time of the file
+// are kept with it: a photo put in its place does not wait.
+function photo_retry_later(cand)
+{
+    const known = retry_by_name.get(cand.name);
+    const tries = (known === undefined) ? 1 : (known.tries + 1);
+    const pause_ms = Math.min(retry_cooldown_ms*2**(tries - 1), RETRY_PAUSE_MAX_MS);
+    retry_by_name.set(cand.name, {tries, at: Date.now() + pause_ms, size: cand.size, mtime: cand.mtime});
+    return pause_ms;
 }
 
 async function photo_process_stages(group_uid, dir, name)
@@ -856,8 +869,7 @@ async function photo_process_stages(group_uid, dir, name)
     if (receipt === null) {
         await fs_rmf(tmp);
         if (transient) {
-            // MEV unreachable and OCR incomplete.
-            retry_cooldown.set(name, Date.now() + retry_cooldown_ms);
+            // MEV unreachable and OCR incomplete: tried again later.
             return null;
         }
         log(group_uid, 'photo_unreadable', 'hint="re-shoot closer/sharper"');
@@ -962,7 +974,8 @@ async function scan(root_uid, dir, state, settling)
             log(root_uid, 'scan_output_missing', `name=${format_log_value(cand.name)} target=${format_log_value(known.target)}`);
             delete state[cand.name];
         }
-        if ((retry_cooldown.get(cand.name) || 0) > Date.now()) {
+        const retry = retry_by_name.get(cand.name);
+        if ((retry !== undefined) && (retry.at > Date.now()) && (retry.size === cand.size) && (retry.mtime === cand.mtime)) {
             continue;
         }
 
@@ -970,7 +983,7 @@ async function scan(root_uid, dir, state, settling)
         // it may still be uploading.
         const pending = settling.get(cand.name);
         if (!pending || (pending.size !== cand.size) || (pending.mtime !== cand.mtime)) {
-            if (!pending && !retry_cooldown.has(cand.name)) {
+            if (!pending && (retry === undefined)) {
                 log(root_uid, 'scan_new_file', `name=${format_log_value(cand.name)}`);
             }
             settling.set(cand.name, cand);
@@ -978,7 +991,7 @@ async function scan(root_uid, dir, state, settling)
         }
         settling.delete(cand.name);
 
-        const result = await photo_process(root_uid, dir, cand.name);
+        const result = await photo_process(root_uid, dir, cand);
         if (result !== null) {
             state[cand.name] = {size: cand.size, mtime: cand.mtime, ...result};
             await save_state(dir, state);
