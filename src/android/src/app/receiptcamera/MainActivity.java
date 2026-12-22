@@ -132,6 +132,7 @@ public class MainActivity extends Activity
     private volatile float gravity_x = 0f;
     private volatile float gravity_y = 0f;
     private GridOverlay grid;
+    private boolean is_waiting = false;
     private Size jpeg_size;
     private volatile long focus_lock_started_ms = 0;
     private volatile long last_af_ok_ms = 0;
@@ -145,6 +146,7 @@ public class MainActivity extends Activity
     private boolean lum_valid = false;
     private boolean manual_sensor = false;
     private int max_iso = 800;
+    private Outbox outbox;
     private volatile long preview_exposure_ns = 0;
     private volatile int preview_iso = 0;
     private final SteadyBox steady_box = new SteadyBox(settle_shift, settle_grow);
@@ -158,6 +160,8 @@ public class MainActivity extends Activity
     private boolean torch_available = false;
     private volatile boolean torch_on = false;
     private ImageReader reader;
+    private int refused_count = 0;
+    private String refused_message = "";
     private Button retry;
     private FrameLayout root;
     private int saved_count = 0;
@@ -171,6 +175,7 @@ public class MainActivity extends Activity
     private TextView status;
     private TextureView texture_view;
     private Handler ui_handler;
+    private TextView waiting_view;
 
     @Override
     protected void onCreate(Bundle saved_state)
@@ -280,6 +285,18 @@ public class MainActivity extends Activity
                 set_torch(false);
         });
 
+        waiting_view = new TextView(this);
+        waiting_view.setTextColor(0xFFFFB35C);
+        waiting_view.setShadowLayer(4f, 0f, 1f, 0xFF000000);
+        waiting_view.setTextSize(16f);
+        FrameLayout.LayoutParams waiting_params = new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        waiting_params.topMargin = dp(92);
+        root.addView(waiting_view, waiting_params);
+        outbox = new Outbox(new File(getFilesDir(), "outbox"), this::send_photo, outbox_screen);
+        show_outbox(outbox.waiting());
+
         retry = new Button(this);
         retry.setText("retry");
         retry.setVisibility(View.GONE);
@@ -350,6 +367,7 @@ public class MainActivity extends Activity
         steady_box.reset();
         lum_valid = false;
         ui_handler.postDelayed(frame_watcher, 400);
+        outbox.start();
         check_server();
     }
 
@@ -366,6 +384,13 @@ public class MainActivity extends Activity
         background_handler = null;
         background_thread = null;
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy()
+    {
+        outbox.stop();
+        super.onDestroy();
     }
 
     @Override
@@ -1473,46 +1498,134 @@ public class MainActivity extends Activity
 
     // upload
 
+    // The shot is kept on the phone first, and sent from there. With no room
+    // for it on the phone it is sent from memory, at once or never.
     private void upload(byte[] jpeg)
     {
-        runOnUiThread(() -> status.setText("uploading…"));
-        new Thread(() -> {
-            try {
-                HttpURLConnection connection =
-                    (HttpURLConnection) new URL(server() + "/upload").openConnection();
-                connection.setDoOutput(true);
-                connection.setRequestMethod("POST");
-                connection.setRequestProperty("Content-Type", "image/jpeg");
-                connection.setFixedLengthStreamingMode(jpeg.length);
-                OutputStream out = connection.getOutputStream();
-                out.write(jpeg);
-                out.close();
-                int code = connection.getResponseCode();
-                String body = read_body(connection);
-                connection.disconnect();
-                if (code != 200)
-                    throw new Exception("http " + code);
-                String saved = extract(body, "\"saved\":\"", "\"");
-                String kb = extract(body, "\"kb\":", "}");
+        try {
+            outbox.add(jpeg);
+        } catch (Exception error) {
+            log("photo-not-kept", error.toString());
+            new Thread(() -> send_unkept(jpeg)).start();
+        }
+    }
+
+    private void send_unkept(byte[] jpeg)
+    {
+        try {
+            outbox_screen.on_saved(send_photo(jpeg), outbox.waiting());
+        } catch (Exception error) {
+            log("photo-lost", error.toString());
+            runOnUiThread(() -> {
+                if (!isDestroyed())
+                    show_lost_dialog();
+            });
+        }
+    }
+
+    private void show_lost_dialog()
+    {
+        new AlertDialog.Builder(this)
+            .setTitle("The photo is lost")
+            .setMessage("The phone has no room to keep it, and the laptop did not take it. Shoot it again when the laptop is on.")
+            .setPositiveButton("OK", null)
+            .show();
+    }
+
+    // not on the screen's thread
+    private String send_photo(byte[] jpeg) throws Exception
+    {
+        HttpURLConnection connection =
+            (HttpURLConnection) new URL(server() + "/upload").openConnection();
+        try {
+            connection.setDoOutput(true);
+            connection.setRequestMethod("POST");
+            connection.setRequestProperty("Content-Type", "image/jpeg");
+            connection.setFixedLengthStreamingMode(jpeg.length);
+            OutputStream out = connection.getOutputStream();
+            out.write(jpeg);
+            out.close();
+            int code = connection.getResponseCode();
+            String body = read_body(connection);
+            // Another machine may answer on this address, a wifi's sign-in page
+            // for one: only the laptop's own yes is a yes, and its own no a no.
+            if (code >= 400 && code < 500 && body.contains("\"request_uid\":\""))
+                throw new Outbox.Refused(extract(body, "\"message\":\"", "\""));
+            if (code != 200 || !body.contains("\"saved\":\""))
+                throw new Exception("not saved, http " + code);
+            return body;
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private final Outbox.Screen outbox_screen = new Outbox.Screen() {
+        @Override
+        public void on_sending(int waiting)
+        {
+            runOnUiThread(() -> {
+                if (!is_waiting)
+                    status.setText("uploading…");
+            });
+        }
+
+        @Override
+        public void on_saved(String answer, int waiting)
+        {
+            String saved = extract(answer, "\"saved\":\"", "\"");
+            String kb = extract(answer, "\"kb\":", "}");
+            runOnUiThread(() -> {
                 saved_count += 1;
-                runOnUiThread(() -> {
-                    toast("saved " + saved + " · " + kb + " kB");
-                    status.setText(saved_count + (auto_enabled
-                        ? " saved — show the next receipt" : " saved this session"));
-                });
-            } catch (Exception error) {
-                log("upload-failed", error.toString());
-                runOnUiThread(() -> {
-                    toast("upload failed: " + error.getMessage());
-                    status.setText("upload failed — check server address");
-                });
-            }
-        }).start();
+                toast("saved " + saved + " · " + kb + " kB");
+                status.setText(saved_count + (auto_enabled
+                    ? " saved — show the next receipt" : " saved this session"));
+                show_outbox(is_waiting ? waiting : 0);
+            });
+        }
+
+        @Override
+        public void on_waiting(int waiting, Exception error)
+        {
+            log("upload-waiting", error.toString());
+            runOnUiThread(() -> {
+                if (!is_waiting)
+                    status.setText("kept on the phone — show the next receipt");
+                show_outbox(waiting);
+            });
+        }
+
+        @Override
+        public void on_refused(String message, int waiting)
+        {
+            log("upload-refused", message);
+            runOnUiThread(() -> {
+                refused_count += 1;
+                refused_message = message;
+                show_outbox(is_waiting ? waiting : 0);
+            });
+        }
+    };
+
+    // How many photos wait for the laptop, and how many it has refused since
+    // the app was opened.
+    private void show_outbox(int waiting)
+    {
+        is_waiting = waiting > 0;
+        List<String> lines = new ArrayList<>();
+        if (is_waiting)
+            lines.add(waiting == 1 ? "1 photo waits for the laptop" : waiting + " photos wait for the laptop");
+        if (refused_count > 0)
+            lines.add(refused_count + " refused by the laptop: " + refused_message);
+        waiting_view.setText(String.join("\n", lines));
+        waiting_view.setVisibility(lines.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     private String read_body(HttpURLConnection connection) throws Exception
     {
-        BufferedReader reader_in = new BufferedReader(new InputStreamReader(connection.getInputStream()));
+        InputStream in = connection.getResponseCode() < 400 ? connection.getInputStream() : connection.getErrorStream();
+        if (in == null)
+            return "";
+        BufferedReader reader_in = new BufferedReader(new InputStreamReader(in));
         StringBuilder out = new StringBuilder();
         String line;
         while ((line = reader_in.readLine()) != null)

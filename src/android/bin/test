@@ -27,8 +27,11 @@ android=${ANDROID:-$PWD/toolchain}
 # tests run on the JVM without a device or a mocked camera implementation.
 "$android/jdk-25/bin/javac" -cp "$android/sdk/platforms/android-37.2/android.jar" -d "$tempdir" \
     src/app/receiptcamera/FocusLock.java \
+    src/app/receiptcamera/Outbox.java \
     src/app/receiptcamera/SteadyBox.java \
-    tests/app/receiptcamera/CaptureQualityTest.java
+    tests/app/receiptcamera/CaptureQualityTest.java \
+    tests/app/receiptcamera/OutboxTest.java
 "$android/jdk-25/bin/java" -cp "$tempdir" app.receiptcamera.CaptureQualityTest
+"$android/jdk-25/bin/java" -cp "$tempdir" app.receiptcamera.OutboxTest
 
 EXIT_MESSAGE="${GREEN}src/android/bin/test succeeded${RESET}"
