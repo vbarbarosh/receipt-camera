@@ -1,7 +1,7 @@
 import make_outbox from './make_outbox.js';
 import make_photo_store from './make_photo_store.js';
 
-const version = 19;
+const version = 20;
 const SEND_TIMEOUT_MS = 60000;
 
 const apk_link = document.getElementById('apk_link');
@@ -21,6 +21,8 @@ let photo_store = null;
 let saved_count = 0;
 let shutter_buffer = null;
 let toast_timer = null;
+
+const refused_item_by_id = new Map();
 
 main();
 
@@ -237,17 +239,34 @@ function refresh_outbox({state, waiting, in_memory, answer, message})
     else if (waiting > 0) {
         words.push((waiting === 1) ? 'sending…' : `sending… ${waiting} to go`);
     }
+    const text = words.join(' · ');
     for (const element of [status, next_count]) {
-        element.textContent = words.join(' · ');
         element.classList.toggle('waiting', is_waiting);
+        // The same words written again would be read aloud again, at every try.
+        if (element.textContent !== text) {
+            element.textContent = text;
+        }
     }
 }
 
 // A refused photo is still only on this phone: it can be saved to its files.
+// The lines already there stay as they are: a line put in is read aloud.
 async function refresh_refused()
 {
     const photos = await photo_store.refused();
-    refused_list.replaceChildren(...photos.map(refused_item_make));
+    for (const [id, item] of refused_item_by_id) {
+        if (!photos.some(v => v.id === id)) {
+            item.remove();
+            refused_item_by_id.delete(id);
+        }
+    }
+    for (const photo of photos) {
+        if (!refused_item_by_id.has(photo.id)) {
+            const item = refused_item_make(photo);
+            refused_item_by_id.set(photo.id, item);
+            refused_list.append(item);
+        }
+    }
 }
 
 function refused_item_make(photo)

@@ -14,6 +14,7 @@ async function main()
     const css = await fs_read_utf8(fs_path_join(public_dir, 'style.css'));
     keyboard_check(html);
     contrast_check(css);
+    spoken_check(html);
     console.log('Passed: the page keeps its promises');
 }
 
@@ -22,6 +23,13 @@ function keyboard_check(html)
 {
     assert.match(html, /<button id="take" [^]*?Take picture[^]*?<\/button>/);
     assert.match(html, /<button id="next_tap" [^]*?next receipt[^]*?<\/button>/);
+}
+
+// A screen reader says what became of a photo, unasked.
+function spoken_check(html)
+{
+    assert.match(html, /<div id="status" role="status">/);
+    assert.match(html, /<ul id="refused" aria-live="polite">/);
 }
 
 // White on the button's blue, in both themes: 4.5 to 1 or more (WCAG 1.4.3).
