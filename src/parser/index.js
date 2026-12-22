@@ -762,7 +762,8 @@ async function ocr_receipt_attempts(group_uid, tmp, reason, orientations)
 
 function merchant_slug_from_name(name)
 {
-    const upper = name.toUpperCase();
+    // Î, Ș and Ț as I, S and T: the file name holds [a-z0-9] only.
+    const upper = name.normalize('NFD').replace(/\p{M}/gu, '').toUpperCase();
     if (upper.includes('FARMACI')) {
         return 'farmacy';
     }
@@ -771,7 +772,7 @@ function merchant_slug_from_name(name)
             return slug;
         }
     }
-    const stripped = upper.replace(/\b(I\.?C\.?S\.?|S\.?R\.?L\.?|S\.?A\.?|Î\.?M\.?)\b/g, ' ');
+    const stripped = upper.replace(/\b(I\.?C\.?S\.?|I\.?I\.?|I\.?M\.?|S\.?A\.?|S\.?C\.?|S\.?R\.?L\.?)\b/g, ' ');
     const m = stripped.match(/[A-Z0-9]+/);
     return (m === null) ? 'unknown' : m[0].toLowerCase();
 }
