@@ -21,16 +21,17 @@ cd $tempdir
 
 cd $scriptdir/..
 
-# Installs the apk build toolchain into ./toolchain when it is missing:
-# Temurin JDK 25, Android build-tools 37.0.0, platform android-37.2.
-# $ANDROID overrides the location; bin/build uses the same default.
+# Installs the apk build toolchain into ./toolchain when it is missing or of
+# another version: Temurin JDK 25.0.5.1+2, Android build-tools 37.0.0, platform
+# android-37.2. $ANDROID overrides the location; bin/build uses the same default.
 
 android=${ANDROID:-$PWD/toolchain}
 jdk=$android/jdk-25
+jdk_version=25.0.5.1+2
 bt=$android/sdk/build-tools/37.0.0
 platform=$android/sdk/platforms/android-37.2
 
-if [ -x $jdk/bin/javac ] && [ -x $bt/aapt2 ] && [ -e $platform/android.jar ]; then
+if grep -qsF "Temurin-$jdk_version" $jdk/release && [ -x $bt/aapt2 ] && [ -e $platform/android.jar ]; then
     echo "$scriptname: apk toolchain ok ($android)"
     EXIT_MESSAGE="${GREEN}src/android/bin/configure succeeded${RESET}"
     exit 0
@@ -39,10 +40,19 @@ fi
 tmp=$tempdir
 mkdir -p $android
 
-if [ ! -x $jdk/bin/javac ]; then
-    echo "$scriptname: downloading JDK 25 (Temurin)..."
-    curl -sSL -o $tmp/jdk.tar.gz \
-        'https://api.adoptium.net/v3/binary/latest/25/ga/linux/x64/jdk/hotspot/normal/eclipse'
+# One exact file or none: an error page, half a file or another version has
+# another sum. A newer version is a new url and a new sum.
+function download
+{
+    curl --fail --silent --show-error --location --output $1 $2
+    echo "$3  $1" | sha256sum --check --quiet
+}
+
+if ! grep -qsF "Temurin-$jdk_version" $jdk/release; then
+    echo "$scriptname: downloading JDK $jdk_version (Temurin)..."
+    download $tmp/jdk.tar.gz \
+        https://api.adoptium.net/v3/binary/version/jdk-${jdk_version/+/%2B}/linux/x64/jdk/hotspot/normal/eclipse \
+        760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0
     rm -rf $jdk $tmp/jdk
     mkdir -p $tmp/jdk
     tar xzf $tmp/jdk.tar.gz -C $tmp/jdk --strip-components=1
@@ -51,8 +61,9 @@ fi
 
 if [ ! -x $bt/aapt2 ]; then
     echo "$scriptname: downloading Android build-tools 37.0.0..."
-    curl -sSL -o $tmp/build-tools.zip \
-        https://dl.google.com/android/repository/build-tools_r37_linux.zip
+    download $tmp/build-tools.zip \
+        https://dl.google.com/android/repository/build-tools_r37_linux.zip \
+        01af179347cbcd9c208b7f8171f7b21f6dd1d2f85bcd15e88caa51d5d7b86060
     rm -rf $tmp/build-tools
     mkdir -p $tmp/build-tools
     unzip -q $tmp/build-tools.zip -d $tmp/build-tools
@@ -63,8 +74,9 @@ fi
 
 if [ ! -e $platform/android.jar ]; then
     echo "$scriptname: downloading Android platform 37.2..."
-    curl -sSL -o $tmp/platform.zip \
-        https://dl.google.com/android/repository/platform-37.2_r02.zip
+    download $tmp/platform.zip \
+        https://dl.google.com/android/repository/platform-37.2_r02.zip \
+        17af98ec1427a1fed9ea278184aba71e53b87eca103655602f9fc64ef11ea4d3
     rm -rf $tmp/platform
     mkdir -p $tmp/platform
     unzip -q $tmp/platform.zip -d $tmp/platform
