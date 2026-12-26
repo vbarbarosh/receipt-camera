@@ -24,7 +24,7 @@ image=${1:-receipt-camera}
 (
     set -o nounset -o errexit -o pipefail
     android=${ANDROID:-$PWD/src/android/toolchain}
-    JAVA_HOME=$android/jdk-25 $android/sdk/build-tools/37.0.0/apksigner verify src/android/receipt-camera.apk
+    PATH=$android/jdk-25/bin:$PATH "$android/sdk/build-tools/37.0.0/apksigner" -J-enable-native-access=ALL-UNNAMED verify src/android/receipt-camera.apk
     wanted=`sed -n 's/.*versionCode="\([0-9]*\)".*/\1/p' src/android/AndroidManifest.xml`
     built=`cat src/android/apk-version.txt`
     if test "$built" != "$wanted"; then
