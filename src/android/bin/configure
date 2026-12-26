@@ -18,7 +18,7 @@ tempdir=`mktemp -d -t tmp.XXXXXXXXXX`
 trap 'rm -rf $tempdir; echo -e "$EXIT_MESSAGE"' EXIT
 cd $tempdir
 
-cd $scriptdir/..
+cd "$scriptdir/.."
 
 # Installs the apk build toolchain into ./toolchain when it is missing or of
 # another version: Temurin JDK 25.0.5.1+2, Android build-tools 37.0.0, platform
@@ -30,14 +30,21 @@ jdk_version=25.0.5.1+2
 bt=$android/sdk/build-tools/37.0.0
 platform=$android/sdk/platforms/android-37.2
 
-if grep -qsF "Temurin-$jdk_version" $jdk/release && [ -x $bt/aapt2 ] && [ -e $platform/android.jar ]; then
-    echo "$scriptname: apk toolchain ok ($android)"
-    EXIT_MESSAGE="${GREEN}src/android/bin/configure succeeded${RESET}"
-    exit 0
-fi
-
 tmp=$tempdir
-mkdir -p $android
+mkdir -p "$android"
+
+function is_jdk_ready
+{
+    grep -qsF "Temurin-$jdk_version" "$jdk/release" && [ -x "$jdk/bin/java" ] \
+        && [ -x "$jdk/bin/javac" ] && [ -x "$jdk/bin/keytool" ]
+}
+
+function is_sdk_ready
+{
+    [ -x "$bt/aapt2" ] && [ -x "$bt/zipalign" ] && [ -f "$bt/core-lambda-stubs.jar" ] \
+        && [ -x "$bt/apksigner" ] && [ -f "$bt/lib/apksigner.jar" ] \
+        && [ -x "$bt/d8" ] && [ -f "$bt/lib/d8.jar" ]
+}
 
 # One exact file or none: an error page, half a file or another version has
 # another sum. A newer version is a new url and a new sum.
@@ -47,18 +54,18 @@ function download
     echo "$3  $1" | sha256sum --check --quiet
 }
 
-if ! grep -qsF "Temurin-$jdk_version" $jdk/release; then
+if ! is_jdk_ready; then
     echo "$scriptname: downloading JDK $jdk_version (Temurin)..."
     download $tmp/jdk.tar.gz \
         https://api.adoptium.net/v3/binary/version/jdk-${jdk_version/+/%2B}/linux/x64/jdk/hotspot/normal/eclipse \
         760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0
-    rm -rf $jdk $tmp/jdk
+    rm -rf "$jdk" $tmp/jdk
     mkdir -p $tmp/jdk
     tar xzf $tmp/jdk.tar.gz -C $tmp/jdk --strip-components=1
-    mv $tmp/jdk $jdk
+    mv $tmp/jdk "$jdk"
 fi
 
-if [ ! -x $bt/aapt2 ]; then
+if ! is_sdk_ready; then
     echo "$scriptname: downloading Android build-tools 37.0.0..."
     download $tmp/build-tools.zip \
         https://dl.google.com/android/repository/build-tools_r37_linux.zip \
@@ -66,12 +73,12 @@ if [ ! -x $bt/aapt2 ]; then
     rm -rf $tmp/build-tools
     mkdir -p $tmp/build-tools
     unzip -q $tmp/build-tools.zip -d $tmp/build-tools
-    rm -rf $bt
-    mkdir -p `dirname $bt`
-    mv $tmp/build-tools/android-* $bt
+    rm -rf "$bt"
+    mkdir -p "$(dirname "$bt")"
+    mv $tmp/build-tools/android-* "$bt"
 fi
 
-if [ ! -e $platform/android.jar ]; then
+if [ ! -f "$platform/android.jar" ]; then
     echo "$scriptname: downloading Android platform 37.2..."
     download $tmp/platform.zip \
         https://dl.google.com/android/repository/platform-37.2_r02.zip \
@@ -79,11 +86,16 @@ if [ ! -e $platform/android.jar ]; then
     rm -rf $tmp/platform
     mkdir -p $tmp/platform
     unzip -q $tmp/platform.zip -d $tmp/platform
-    rm -rf $platform
-    mkdir -p `dirname $platform`
-    mv $tmp/platform/android-* $platform
+    rm -rf "$platform"
+    mkdir -p "$(dirname "$platform")"
+    mv $tmp/platform/android-* "$platform"
 fi
 
-echo "$scriptname: apk toolchain installed ($android)"
+echo "$scriptname: apk toolchain ok ($android)"
+
+# Docker caches the tools before it copies the project and its signing key.
+if [ "${1:-}" != --toolchain-only ]; then
+    bin/sign --configure
+fi
 
 EXIT_MESSAGE="${GREEN}src/android/bin/configure succeeded${RESET}"

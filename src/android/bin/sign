@@ -1,0 +1,139 @@
+#!/bin/bash
+
+# http://www.gnu.org/software/bash/manual/bash.html#The-Set-Builtin
+# http://redsymbol.net/articles/unofficial-bash-strict-mode
+set -o nounset -o errexit -o pipefail
+
+script=`realpath $0`
+scriptdir=`dirname $script`
+scriptname=`basename $script`
+
+cd "$scriptdir/.."
+android=${ANDROID:-$PWD/toolchain}
+bt=$android/sdk/build-tools/37.0.0
+export PATH=$android/jdk-25/bin:$PATH
+password=receiptdrop
+
+# The certificate of the key formerly in git, even under a different alias.
+public_certificate=77:84:D8:93:B2:D5:AB:D6:29:52:48:E1:44:46:B4:62:88:64:1F:C7:9A:C7:A3:A4:00:82:55:8A:BF:2F:37:2D
+
+function keystore_check
+{
+    local certificates
+    if [ -L "$1" ] || [ ! -f "$1" ] || ! certificates=$(keytool -list -keystore "$1" -storepass "$password" </dev/null); then
+        echo "Cannot open src/android/keystore. Run bin/configure." >&2
+        return 1
+    fi
+    if grep -Fq "$public_certificate" <<< "$certificates"; then
+        echo "The old public signing key is unsafe. Run bin/configure." >&2
+        return 1
+    fi
+}
+
+function apk_sign
+{
+    "$bt/apksigner" -J-enable-native-access=ALL-UNNAMED sign --ks "$1" \
+        --ks-pass "pass:$password" --key-pass "pass:$password" --out "$3" "$2" </dev/null
+}
+
+# A readable store can still contain only a certificate, or no usable private key.
+function keystore_test
+{
+    keystore_check "$1" && apk_sign "$1" "$tempdir/base.apk" "$tempdir/test.apk" \
+        && "$bt/apksigner" -J-enable-native-access=ALL-UNNAMED verify "$tempdir/test.apk"
+}
+
+function keystore_save
+{
+    local copy
+    copy=$(mktemp "$backup/previous.XXXXXXXX")
+    cp "$1" "$copy"
+    cmp "$1" "$copy"
+    echo "Saved the previous $1 in $copy"
+}
+
+function keystore_check_path
+{
+    if [ -L "$1" ] || { [ -e "$1" ] && { [ ! -f "$1" ] || [ ! -r "$1" ]; }; }; then
+        echo "Expected a readable regular file at $1. Left the signing files untouched." >&2
+        exit 1
+    fi
+}
+
+if [ "$1" != --configure ]; then
+    keystore_check keystore
+    if [ "$1" != --check ]; then
+        apk_sign keystore "$1" "$2"
+    fi
+    exit 0
+fi
+
+umask 077
+backup=$HOME/receipt-camera-signing
+if [ -L "$backup" ]; then
+    echo "Refusing a symbolic link at $backup" >&2
+    exit 1
+fi
+mkdir -p -m 700 "$backup"
+
+# Two checkouts starting together must agree on the first signing key.
+exec 9< "$backup"
+flock 9
+keystore_check_path keystore
+keystore_check_path "$backup/keystore"
+
+mkdir -p build
+tempdir=$(mktemp -d "$PWD/build/sign.XXXXXXXX")
+copy=
+trap 'rm -rf "${tempdir:?}"; if [ -n "$copy" ]; then rm -f -- "${copy:?}"; fi' EXIT
+"$bt/aapt2" compile --dir res -o "$tempdir/res.zip"
+"$bt/aapt2" link -I "$android/sdk/platforms/android-37.2/android.jar" --manifest AndroidManifest.xml \
+    -o "$tempdir/base.apk" "$tempdir/res.zip"
+
+# Keep both the previous file and the verified signing key outside the checkout.
+if [ -e ../../.git ] && ! git check-ignore -q keystore; then
+    echo "Resolve the git conflict or tracking of src/android/keystore first." >&2
+    exit 1
+fi
+
+candidate=$tempdir/keystore
+if [ -f keystore ] && keystore_test keystore >/dev/null 2>&1; then
+    candidate=keystore
+    if [ -f "$backup/keystore" ] && ! cmp -s keystore "$backup/keystore"; then
+        echo "Signing key verified. Kept the different backup at $backup/keystore unchanged."
+        exit 0
+    fi
+    message="Signing key verified"
+elif [ -f "$backup/keystore" ] && keystore_test "$backup/keystore" >/dev/null 2>&1; then
+    cp "$backup/keystore" "$candidate"
+    message="Restored the verified signing key from $backup/keystore"
+elif [ -f "$HOME/receipt-camera.keystore" ] && keystore_test "$HOME/receipt-camera.keystore" >/dev/null 2>&1; then
+    cp "$HOME/receipt-camera.keystore" "$candidate"
+    message="Restored the verified signing key from $HOME/receipt-camera.keystore"
+else
+    keytool -genkeypair -keystore "$candidate" -storepass "$password" -keypass "$password" \
+        -alias receiptcamera -dname CN=ReceiptCamera -keyalg RSA -keysize 2048 -validity 10000
+    message="New signing key verified. If the app is installed, let all photos upload before reinstalling."
+fi
+
+if [ "$candidate" != keystore ]; then
+    keystore_test "$candidate"
+    if [ -f keystore ]; then
+        keystore_save keystore
+    fi
+fi
+if ! cmp -s "$candidate" "$backup/keystore"; then
+    if [ -f "$backup/keystore" ]; then
+        keystore_save "$backup/keystore"
+    fi
+    copy=$(mktemp "$backup/new.XXXXXXXX")
+    cp "$candidate" "$copy"
+    cmp "$candidate" "$copy"
+    mv -T "$copy" "$backup/keystore"
+    copy=
+    echo "Signing key backed up in $backup/keystore"
+fi
+if [ "$candidate" != keystore ]; then
+    mv -T "$candidate" keystore
+fi
+echo "$message"

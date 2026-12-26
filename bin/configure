@@ -27,7 +27,7 @@ done
 # What is missing is installed first: sudo asks for its password before any
 # work, and never in the middle.
 packages=()
-for pair in curl:curl ts:moreutils unzip:unzip zip:zip; do
+for pair in curl:curl flock:util-linux ts:moreutils unzip:unzip zip:zip; do
     if ! command -v ${pair%:*} >/dev/null; then
         packages+=(${pair#*:})
     fi
@@ -49,7 +49,7 @@ fi
 {
     npm install 2>&1 | sed 's/^/npm] /'
     echo ']'
-    src/android/bin/configure | sed 's/^/android] /'
+    src/android/bin/configure 2>&1 | sed 's/^/android] /'
     echo ']'
 } | ts -s '[%M:%S' | sed 's/^\(\[[0-9][0-9]:[0-9][0-9]\) ]$/\1]/'
 

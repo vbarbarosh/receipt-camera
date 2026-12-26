@@ -23,44 +23,18 @@ update = raise `versionCode` in AndroidManifest.xml, run `bin/build`, start
 offers the app once `receipt-camera.apk` **and** `apk-version.txt` are copied
 from `src/android/` into `src/http/public/`.
 
-The first `bin/build` makes the key that signs the app, `src/android/keystore`.
-It stays on the laptop and out of git: whoever has it can make an update that the
-phone takes for yours. Keep a copy of it, for a phone installs an update only when
-the same key signed it; under a new key the app is uninstalled once and installed
-again, after it has sent the photos that wait.
+## Signing and updates
 
-## If the build cannot open the keystore
+Run `bin/configure` before `bin/build`. Every setup signs and verifies a test
+APK, even when the Android tools are already installed. A working
+`src/android/keystore` stays in place. Keep it private and out of git.
 
-The build leaves the file alone. If you have a backup of your private signing
-key, put the unreadable file aside and restore that backup before rebuilding.
-Never reuse the key that used to be in git. Changing its password or alias
-keeps the same signing identity.
+If the key is missing, unusable or the old public one, setup tries the backup
+in `~/receipt-camera-signing/keystore`, then the older `~/receipt-camera.keystore`.
+It creates a key only if neither works. Before replacing a file, setup saves
+and checks a copy under `~/receipt-camera-signing/previous.*`. It also backs up
+the working key unless a different backup is already in place.
 
-If you still have the old public key or have lost access to your private key,
-make a new one once. From the project root, save the old file outside the
-checkout, rebuild and back up the new key in the same private folder.
-If the image build fails, rerunning this block keeps the new key.
-
-    (
-        set -e
-        key=src/android/keystore
-        backup="$HOME/receipt-camera-signing"
-        git check-ignore -q "$key"
-        if [ ! -f "$backup/previous" ]; then
-            mkdir -m 700 "$backup"
-            mv "$key" "$backup/previous"
-        fi
-        if [ -f "$backup/keystore" ]; then
-            cmp "$key" "$backup/keystore"
-        fi
-        bin/build
-        if [ ! -e "$backup/keystore" ]; then
-            install -m 600 "$key" "$backup/keystore"
-        fi
-        cmp "$key" "$backup/keystore"
-    )
-
-Start `bin/run` in your receipts folder. Let the installed app send every
-waiting photo and check that they reached the laptop. Only then uninstall
-the app and install the new APK from the laptop's page. Uninstalling erases
-photos still waiting on the phone.
+If setup reports a new key, Android requires a fresh install. Start the server
+and let the installed app send every waiting photo. **Check that the photos
+reached the laptop before uninstalling.** Then reinstall from the laptop's page.

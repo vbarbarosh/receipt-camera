@@ -34,8 +34,9 @@ android=${ANDROID:-$PWD/toolchain}
 "$android/jdk-25/bin/java" -cp "$tempdir" app.receiptcamera.OutboxTest
 
 # An unreadable key must survive the build, along with the last good APK.
-mkdir "$tempdir/bin"
-cp bin/build "$tempdir/bin/"
+mkdir "$tempdir/bin" "$tempdir/home"
+cp bin/build bin/configure bin/sign "$tempdir/bin/"
+cp -r AndroidManifest.xml res "$tempdir/"
 "$android/jdk-25/bin/keytool" -genkeypair -keystore "$tempdir/keystore" -storepass fixture \
     -alias fixture -dname CN=Fixture -keyalg RSA -keysize 2048 -validity 1
 cp "$tempdir/keystore" "$tempdir/original"
@@ -46,6 +47,22 @@ if ANDROID="$android" "$tempdir/bin/build" > "$tempdir/build.log" 2>&1; then
 fi
 grep -Fq 'Cannot open src/android/keystore' "$tempdir/build.log"
 cmp "$tempdir/original" "$tempdir/keystore"
+grep -Fxq previous "$tempdir/receipt-camera.apk"
+
+# With the tools already installed, setup must still repair signing. The
+# next configure reuses the key, even if the checkout loses its copy.
+export ANDROID="$android" HOME="$tempdir/home"
+backup=$HOME/receipt-camera-signing
+"$tempdir/bin/configure"
+cmp "$tempdir/original" "$backup"/previous.*
+cmp "$tempdir/keystore" "$backup/keystore"
+test "$(stat -c %a "$tempdir/keystore")" = 600
+mv "$tempdir/keystore" "$tempdir/repaired"
+"$tempdir/bin/configure"
+cmp "$tempdir/repaired" "$tempdir/keystore"
+"$tempdir/bin/configure"
+cmp "$tempdir/repaired" "$tempdir/keystore"
+cmp "$tempdir/original" "$backup"/previous.*
 grep -Fxq previous "$tempdir/receipt-camera.apk"
 
 EXIT_MESSAGE="${GREEN}src/android/bin/test succeeded${RESET}"

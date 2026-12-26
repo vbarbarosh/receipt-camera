@@ -14,7 +14,7 @@
 
 # ---- stage 1: the apk (JDK 25 + Android build-tools, downloaded by bin/configure)
 #
-# Signed with src/android/keystore, which bin/build has made by now. A docker
+# Signed with src/android/keystore, which bin/configure has prepared. A docker
 # build without that file signs with a key of its own, and a phone that has the
 # app refuses this one as an update.
 
@@ -28,9 +28,9 @@ WORKDIR /app/src/android
 # The toolchain layer only depends on bin/configure, so a source change
 # rebuilds the apk without downloading the toolchain again.
 COPY src/android/bin/configure bin/configure
-RUN bin/configure
+RUN bin/configure --toolchain-only
 COPY src/android/ ./
-RUN bin/build
+RUN if [ ! -e keystore ]; then bin/sign --configure; fi && bin/build
 
 # ---- stage 2: the server
 
