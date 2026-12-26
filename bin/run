@@ -18,6 +18,11 @@ receipts_dir=$PWD
 # http://redsymbol.net/articles/bash-exit-traps/
 trap 'echo -e "$EXIT_MESSAGE"' EXIT
 
+if ! docker image inspect receipt-camera >/dev/null; then
+    echo "bin/run needs the local receipt-camera image. Run $scriptdir/build first." >&2
+    exit 1
+fi
+
 PORT=${PORT:-8080}
 REMBG_MODEL=${REMBG_MODEL:-u2net}
 # Photos are named by the clock of whoever runs this; a container's is UTC.
@@ -41,7 +46,7 @@ else
     user=(-u `id -u`:`id -g`)
 fi
 
-docker run --rm -i "${tty[@]}" \
+docker run --pull=never --rm -i "${tty[@]}" \
     --network host \
     -e PORT=$PORT \
     -e REMBG_MODEL=$REMBG_MODEL \
