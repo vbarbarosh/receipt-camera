@@ -24,6 +24,21 @@ BT=$ANDROID/sdk/build-tools/37.0.0
 PLATFORM=$ANDROID/sdk/platforms/android-37.2/android.jar
 export PATH=$ANDROID/jdk-25/bin:$PATH
 OUT=$ROOT/build
+KEYSTORE=$ROOT/keystore
+PASSWORD=receiptdrop
+
+# An old checkout can still hold the formerly tracked key, even under a
+# different alias. Never replace a signing key on a failed read.
+if [ -e "$KEYSTORE" ] || [ -L "$KEYSTORE" ]; then
+    if [ ! -f "$KEYSTORE" ] || ! certificates=$(keytool -list -keystore "$KEYSTORE" -storepass "$PASSWORD"); then
+        echo "Cannot open src/android/keystore. Restore your signing key or follow docs/android.md to make a new one." >&2
+        exit 1
+    fi
+    if grep -Fq '77:84:D8:93:B2:D5:AB:D6:29:52:48:E1:44:46:B4:62:88:64:1F:C7:9A:C7:A3:A4:00:82:55:8A:BF:2F:37:2D' <<< "$certificates"; then
+        echo "src/android/keystore holds the old public signing key. Follow docs/android.md to make a new one." >&2
+        exit 1
+    fi
+fi
 
 rm -rf "$OUT"
 mkdir -p "$OUT/classes" "$OUT/dex"
@@ -42,12 +57,15 @@ javac -encoding UTF-8 -source 1.8 -target 1.8 \
 
 "$BT/zipalign" -f 4 "$OUT/base.apk" "$OUT/aligned.apk"
 
-if [ ! -f "$ROOT/keystore" ]; then
-    keytool -genkeypair -keystore "$ROOT/keystore" -storepass receiptdrop -keypass receiptdrop \
-        -alias receiptcamera -dname CN=ReceiptCamera -keyalg RSA -keysize 2048 -validity 10000
+if [ ! -e "$KEYSTORE" ]; then
+    (
+        umask 077
+        keytool -genkeypair -keystore "$KEYSTORE" -storepass "$PASSWORD" -keypass "$PASSWORD" \
+            -alias receiptcamera -dname CN=ReceiptCamera -keyalg RSA -keysize 2048 -validity 10000
+    )
 fi
 
-"$BT/apksigner" -J-enable-native-access=ALL-UNNAMED sign --ks "$ROOT/keystore" --ks-pass pass:receiptdrop --key-pass pass:receiptdrop \
+"$BT/apksigner" -J-enable-native-access=ALL-UNNAMED sign --ks "$KEYSTORE" --ks-pass "pass:$PASSWORD" --key-pass "pass:$PASSWORD" \
     --out "$ROOT/receipt-camera.apk" "$OUT/aligned.apk"
 
 "$BT/aapt2" dump badging "$ROOT/receipt-camera.apk" \

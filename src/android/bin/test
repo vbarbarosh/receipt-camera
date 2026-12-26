@@ -33,4 +33,19 @@ android=${ANDROID:-$PWD/toolchain}
 "$android/jdk-25/bin/java" -cp "$tempdir" app.receiptcamera.CaptureQualityTest
 "$android/jdk-25/bin/java" -cp "$tempdir" app.receiptcamera.OutboxTest
 
+# An unreadable key must survive the build, along with the last good APK.
+mkdir "$tempdir/bin"
+cp bin/build "$tempdir/bin/"
+"$android/jdk-25/bin/keytool" -genkeypair -keystore "$tempdir/keystore" -storepass fixture \
+    -alias fixture -dname CN=Fixture -keyalg RSA -keysize 2048 -validity 1
+cp "$tempdir/keystore" "$tempdir/original"
+echo previous > "$tempdir/receipt-camera.apk"
+if ANDROID="$android" "$tempdir/bin/build" > "$tempdir/build.log" 2>&1; then
+    echo "build accepted a keystore with a different password" >&2
+    exit 1
+fi
+grep -Fq 'Cannot open src/android/keystore' "$tempdir/build.log"
+cmp "$tempdir/original" "$tempdir/keystore"
+grep -Fxq previous "$tempdir/receipt-camera.apk"
+
 EXIT_MESSAGE="${GREEN}src/android/bin/test succeeded${RESET}"
