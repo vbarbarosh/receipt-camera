@@ -65,4 +65,23 @@ cmp "$tempdir/repaired" "$tempdir/keystore"
 cmp "$tempdir/original" "$backup"/previous.*
 grep -Fxq previous "$tempdir/receipt-camera.apk"
 
+# A different checkout key must survive cleanup with just one backup.
+mv "$tempdir/keystore" "$tempdir/main-key"
+HOME="$tempdir/other" "$tempdir/bin/sign" --configure
+"$tempdir/bin/sign" --configure
+"$tempdir/bin/sign" --configure
+cmp "$tempdir/main-key" "$backup/keystore"
+mv "$tempdir/keystore" "$tempdir/checkout-key"
+cmp "$tempdir/other/receipt-camera-signing/keystore" "$tempdir/checkout-key"
+copies=0
+for copy in "$backup"/previous.*; do
+    if cmp -s "$tempdir/checkout-key" "$copy"; then
+        copies=$((copies + 1))
+    fi
+done
+if [ "$copies" -ne 1 ]; then
+    echo "Expected one copy of the checkout key, found $copies" >&2
+    exit 1
+fi
+
 EXIT_MESSAGE="${GREEN}src/android/bin/test succeeded${RESET}"

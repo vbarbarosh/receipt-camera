@@ -29,11 +29,16 @@ Run `bin/configure` before `bin/build`. Every setup signs and verifies a test
 APK, even when the Android tools are already installed. A working
 `src/android/keystore` stays in place. Keep it private and out of git.
 
-If the key is missing, unusable or the old public one, setup tries the backup
-in `~/receipt-camera-signing/keystore`, then the older `~/receipt-camera.keystore`.
-It creates a key only if neither works. Before replacing a file, setup saves
-and checks a copy under `~/receipt-camera-signing/previous.*`. It also backs up
-the working key unless a different backup is already in place.
+Setup backs up the working key in `~/receipt-camera-signing/keystore`. If that
+file holds a different key, setup leaves it alone and saves the checkout's key
+in `~/receipt-camera-signing/previous.*`. Repeat runs reuse the same copy and
+print its path.
+
+If the checkout's key is missing, unusable or the old public one, setup tries
+the main backup, then the older `~/receipt-camera.keystore`. It creates a key
+only if neither works. Before replacing a file, setup saves and checks a copy
+under `previous.*`. To keep signing with a particular saved key after cleanup,
+copy it back to `src/android/keystore` before running `bin/configure`.
 
 If setup reports a new key, Android requires a fresh install. Start the server
 and let the installed app send every waiting photo. **Check that the photos

@@ -45,11 +45,17 @@ function keystore_test
 
 function keystore_save
 {
-    local copy
+    local previous copy
+    for previous in "$backup"/previous.*; do
+        if [ ! -L "$previous" ] && [ -f "$previous" ] && cmp -s "$1" "$previous"; then
+            echo "A copy of $1 is already in $previous"
+            return
+        fi
+    done
     copy=$(mktemp "$backup/previous.XXXXXXXX")
     cp "$1" "$copy"
     cmp "$1" "$copy"
-    echo "Saved the previous $1 in $copy"
+    echo "Saved a copy of $1 in $copy"
 }
 
 function keystore_check_path
@@ -100,6 +106,7 @@ candidate=$tempdir/keystore
 if [ -f keystore ] && keystore_test keystore >/dev/null 2>&1; then
     candidate=keystore
     if [ -f "$backup/keystore" ] && ! cmp -s keystore "$backup/keystore"; then
+        keystore_save keystore
         echo "Signing key verified. Kept the different backup at $backup/keystore unchanged."
         exit 0
     fi
