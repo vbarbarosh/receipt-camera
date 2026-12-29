@@ -47,10 +47,10 @@ fi
 # line's own "component]" label closes it. Separator lines carry a bare "]";
 # the final sed glues it to the timestamp: "[00:01 ]" -> "[00:01]".
 {
-    npm install 2>&1 | sed 's/^/npm] /'
+    npm install 2>&1 | sed -u 's/^/npm] /'
     echo ']'
-    src/android/bin/configure 2>&1 | sed 's/^/android] /'
+    src/android/bin/configure 2>&1 | sed -u 's/^/android] /'
     echo ']'
-} | ts -s '[%M:%S' | sed 's/^\(\[[0-9][0-9]:[0-9][0-9]\) ]$/\1]/'
+} | ts -s '[%M:%S' | sed -u 's/^\(\[[0-9][0-9]:[0-9][0-9]\) ]$/\1]/'
 
 EXIT_MESSAGE="${GREEN}bin/configure succeeded${RESET}"
